@@ -1,0 +1,266 @@
+# Builds SnapBelt for Windows x64, macOS Apple Silicon and Linux x64 with PyInstaller,
+# starts each build once with --self-test, then creates a tagged GitHub release with the downloads attached.
+# Run it by hand from the Actions tab. Pick the branch with "Use workflow from":
+#   main         -> vX.Y.Z, a draft or a published release
+#   other branch -> vX.Y.Z-label.N, a draft or a pre-release (never marked latest)
+#   test         -> any branch: builds and checks all three, attaches the files to the run only.
+#                   No version, tag or release, so a broken first run never uses up a version number.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release type
+        type: choice
+        required: true
+        default: draft
+        options:
+          - draft
+          - public
+          - test
+      bump:
+        description: Version increment
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+
+# Queue runs so two releases can never pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# ---- Project details -------------------------------------------------------------------------
+env:
+  APP_NAME: SnapBelt                    # The app's real name, as users see it
+  PACKAGE: snapbelt                     # The Python package folder
+  BUNDLE_ID: io.github.tariqmk.snapbelt # macOS bundle identifier
+  PYTHON_VERSION: "3.13"
+  # System packages that Qt needs on Linux.
+  LINUX_PACKAGES: libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3
+  QT_QPA_PLATFORM: offscreen            # Lets tests and the self-test run with no display
+# -----------------------------------------------------------------------------------------------
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+
+      # Install the app itself, not just the test runner, so every import the tests reach is there.
+      - name: Install the app and test requirements
+        run: python -m pip install . pytest
+
+      - name: Run tests
+        run: python -m pytest
+
+  version:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # Draft releases are only visible with write access.
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Work out next version
+        id: next
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          BRANCH: ${{ github.ref_name }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ "$RELEASE" = test ]; then
+            tag="test-${GITHUB_SHA::7}"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "Test build $tag of $BRANCH (no tag or release)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch_arg=()
+          if [ "$BRANCH" != main ]; then branch_arg=("$BRANCH"); fi
+          tag=$(
+            {
+              git tag --list
+              gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name'
+            } | bash .github/scripts/next_version.sh "$BUMP" "${branch_arg[@]}"
+          )
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Building $tag as a $RELEASE release ($BUMP)" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            # SnapBelt.exe is also the command line, so it keeps its console and hides it when the window opens.
+            mode: --onefile --console --hide-console hide-early --manifest snapbelt/assets/windows.manifest
+            icon: assets/icon/snapbelt.ico
+          - os: macos-latest
+            target: macos-arm64
+            mode: --onedir --windowed # PyInstaller is dropping --onefile for .app bundles; the .app is still one item.
+            icon: assets/icon/snapbelt.icns
+          - os: ubuntu-24.04
+            target: linux-x64
+            mode: --onefile
+            icon: assets/icon/snapbelt.png
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      RELEASE: ${{ inputs.release }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install system packages (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+
+      - name: Check the Mac is Apple Silicon
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
+
+      # Test builds keep the development version, so they are never mistaken for a release.
+      - name: Apply the version
+        if: inputs.release != 'test'
+        run: echo "__version__ = \"${TAG#v}\"" > "$PACKAGE/_version.py"
+
+      - name: Install the app and PyInstaller
+        run: python -m pip install . pyinstaller
+
+      - name: Write the licence notices
+        run: python scripts/make_licences.py
+
+      # Run from the repo root and don't pass --specpath: PyInstaller resolves --add-data and --icon
+      # relative to the spec file's folder, so --specpath breaks every relative path.
+      # --add-data "src:dest" uses ":" on every OS (PyInstaller 6+).
+      - name: Build
+        run: |
+          pyinstaller --noconfirm --clean ${{ matrix.mode }} \
+            --name "$APP_NAME" --icon "${{ matrix.icon }}" \
+            --osx-bundle-identifier "$BUNDLE_ID" \
+            --paths . --collect-submodules "$PACKAGE" --collect-data cv2 --exclude-module tkinter \
+            --add-data "$PACKAGE/assets:$PACKAGE/assets" \
+            "$PACKAGE/__main__.py"
+
+      # PyInstaller leaves the version in Get Info at 0.0.0. macOS needs plain X.Y.Z, so a branch
+      # build's -label.N is left off. PyInstaller's Info.plist has no CFBundleVersion, and PlistBuddy's
+      # "Set" fails on a missing key, so use plutil -replace, which adds it. Editing Info.plist breaks
+      # the ad-hoc signature, so sign again.
+      - name: Stamp the version and check the icon (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="dist/$APP_NAME.app"
+          plist="$app/Contents/Info.plist"
+          if [ "$RELEASE" != test ]; then
+            v="${TAG#v}"; v="${v%%-*}"
+            plutil -replace CFBundleShortVersionString -string "$v" "$plist"
+            plutil -replace CFBundleVersion -string "$v" "$plist"
+            codesign --force --sign - "$app"
+            codesign --verify --deep --strict "$app"
+          fi
+          ls "$app/Contents/Resources/"*.icns >/dev/null || { echo "::error::The .app has no icon"; exit 1; }
+
+      - name: Check nothing sits beside the executable (Windows, Linux)
+        if: runner.os != 'macOS'
+        run: |
+          ls -la dist
+          test "$(ls dist | wc -l)" -eq 1 || { echo "::error::dist must hold one file only"; exit 1; }
+
+      # Starts the real build. It proves bundled files, plugins and native libraries load and the version is right.
+      # Windows checks the exit code. Its text goes to the console, which a workflow step does not have.
+      - name: Self-test (macOS, Linux)
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
+          case "$RUNNER_OS" in
+            macOS) exe="dist/$APP_NAME.app/Contents/MacOS/$APP_NAME" ;;
+            Linux) exe="dist/$APP_NAME" ;;
+          esac
+          output=$("$exe" --self-test)
+          echo "$output"
+          if [ "$RELEASE" != test ]; then
+            [ "$(tail -n 1 <<< "$output")" = "$APP_NAME $TAG" ] || { echo "::error::Expected '$APP_NAME $TAG'"; exit 1; }
+          fi
+
+      - name: Self-test (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $p = Start-Process "dist/$env:APP_NAME.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Package
+        run: |
+          mkdir out
+          name="$APP_NAME-$TAG-$TARGET"
+          case "$RUNNER_OS" in
+            Windows) cp "dist/$APP_NAME.exe" "out/$name.exe" ;;
+            macOS) ditto -c -k --keepParent "dist/$APP_NAME.app" "out/$name.zip" ;;
+            Linux) tar -czf "out/$name.tar.gz" -C dist "$APP_NAME" ;;
+          esac
+          ls -la out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: inputs.release != 'test'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+      RELEASE: ${{ inputs.release }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          pattern: build-*
+          merge-multiple: true
+
+      - name: Create tag and release
+        run: |
+          ls -la out
+          test "$(ls out | wc -l)" -eq 3 || { echo "::error::Expected one file per platform"; exit 1; }
+          # Tag the exact commit that was built, through the API, so it can't land on a newer commit.
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --title "$APP_NAME $TAG" --generate-notes)
+          if [ "$RELEASE" = draft ]; then flags+=(--draft); fi
+          if [ "$BRANCH" != main ]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$TAG" out/* "${flags[@]}"
+          echo "Released $TAG ($RELEASE)" >> "$GITHUB_STEP_SUMMARY"
