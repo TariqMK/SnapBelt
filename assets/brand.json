@@ -1,0 +1,43 @@
+{
+  "name": "SnapBelt",
+  "tagline": "One custom workflow, all your images.",
+  "subtitle": "Windows · macOS · Linux",
+  "icon": "icon/snapbelt.svg",
+  "icon_small": "icon/snapbelt-small.svg",
+  "fonts": {
+    "ui": [],
+    "ui_name": "System font",
+    "mono": [
+      "Cascadia Mono",
+      "Consolas",
+      "SF Mono",
+      "Menlo",
+      "DejaVu Sans Mono"
+    ]
+  },
+  "accent": "#1f5fbf",
+  "semantic": {
+    "dark #86b4f7": "#86b4f7",
+    "error": "#b91c1c"
+  },
+  "themes": {
+    "dark": {
+      "bg": "#0f0f10",
+      "surface": "#232325",
+      "border": "#343437",
+      "text": "#ededed",
+      "text_secondary": "#b0b0b5",
+      "text_muted": "#a0a0a6",
+      "accent": "#86b4f7"
+    },
+    "light": {
+      "bg": "#fafafa",
+      "surface": "#ffffff",
+      "border": "#dededf",
+      "text": "#171717",
+      "text_secondary": "#525252",
+      "text_muted": "#686868",
+      "accent": "#1f5fbf"
+    }
+  }
+}
