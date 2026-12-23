@@ -4,6 +4,11 @@ Resize, edit, watermark and convert many images at once with one chain of steps.
 
 **Contents:** [What it does](#what-it-does) · [Privacy](#privacy) · [Download](#download) · [How to use](#how-to-use) · [For developers](#for-developers)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/one-photo-dark.png">
+  <img src="assets/screenshots/one-photo-light.png" alt="SnapBelt with One Photo open: the chain of steps on the left, a lake at sunset with a before and after slider, and a strip of photos below" width="840">
+</picture>
+
 ## What it does
 
 You build a chain of steps once. SnapBelt applies it to every image that you add. You see the result on your own photos before you save.
@@ -13,6 +18,11 @@ You build a chain of steps once. SnapBelt applies it to every image that you add
 Choose from 68 steps for size, colour, effects, text, frames, photo details and more. Every step shows the photo as it looks at that point. Compare before and after with a slider.
 
 ### Make several versions in one run
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/all-results-dark.png">
+  <img src="assets/screenshots/all-results-light.png" alt="SnapBelt with All Results open: each photo beside its web copy and its framed, watermarked print, with one photo skipped by a filter" width="840">
+</picture>
 
 Add branches to a chain. One run can make small web copies, a watermarked set and a PDF from the same photos.
 
@@ -168,6 +178,21 @@ SnapBelt steps
 - `--check` shows what would happen and changes nothing.
 - `--allow-replace`, `--allow-move` and `--allow-delete` are needed before a chain can change originals.
 - The exit code is 0 if everything was saved. `SnapBelt run --help` lists every option.
+
+</details>
+
+<details>
+<summary><strong>Update the screenshots</strong></summary>
+
+Run this after a change to the window:
+
+```bash
+uv run python assets/make_screenshots.py
+```
+
+It opens the real app with made-up photos and saves the images in `assets/screenshots/`. It does not read your photos or settings.
+
+To rebuild the icon files, the banner, the social card and the brand board, run `uv run python assets/make_assets.py`.
 
 </details>
 

@@ -1,8 +1,10 @@
-"""Colours, icons and the style sheet. The accent colour is a placeholder until the branding is made."""
+"""Colours, icons and the style sheet. The brand images use these colours: run assets/make_assets.py after a change."""
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+
+from . import app_icon
 
 LIGHT = {
     "bg": "#f4f4f5", "panel": "#fafafa", "card": "#ffffff", "raise": "#ececee", "line": "#dededf", "text": "#171717",
@@ -53,6 +55,20 @@ def icon(name, tone="text"):
     draw_icon(painter, name, picture.rect(), colours()[tone])
     painter.end()
     return QIcon(picture)
+
+
+def window_icon():
+    """The app's own icon, drawn sharp for each size."""
+    result = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        picture = QPixmap(size, size)
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        text = app_icon.SMALL if size <= app_icon.SMALL_UP_TO else app_icon.MASTER
+        QSvgRenderer(QByteArray(text.encode())).render(painter, QRectF(picture.rect()))
+        painter.end()
+        result.addPixmap(picture)
+    return result
 
 
 def palette():

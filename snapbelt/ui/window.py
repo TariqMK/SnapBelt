@@ -57,7 +57,7 @@ from .document import Document
 from .memory import Memory
 from .photos import SOURCE, Cell, Photos, Results, Stage, Strip
 from .picker import Picker
-from .theme import dress, icon, tone
+from .theme import dress, icon, tone, window_icon
 from .work import Overtaken, Previews, Task, draw_svg, to_image
 
 log = logging.getLogger(__name__)
@@ -1674,6 +1674,8 @@ def show(data=None):
     app.setApplicationName("SnapBelt")
     app.setStyle("Fusion")
     dress(app)
+    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+        app.setWindowIcon(window_icon())  # a built Mac app already has its icon, with the margin macOS expects
     problem = ""
     try:
         data = datafolder.open_folder(data)
