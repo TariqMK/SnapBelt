@@ -8,16 +8,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from conftest import chain, make_jpeg
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QDropEvent, QFont, QFontMetrics
+from PySide6.QtGui import QDropEvent, QFont, QFontMetrics, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from snapbelt.engine.chain import Chain, Step
+from snapbelt.engine.chain import Branch, Chain, Step
 from snapbelt.engine.files import find_images
 from snapbelt.engine.preview import look
+from snapbelt.ui import chain_panel
 from snapbelt.ui import picker as picker_module
 from snapbelt.ui import window as module
-from snapbelt.ui.chain_panel import MIME, Head
+from snapbelt.ui.chain_panel import BRANCH, FIX, MIME, Head
 from snapbelt.ui.document import Document
 from snapbelt.ui.form import Choice, FontChoice
 from snapbelt.ui.photos import CELL
@@ -235,6 +236,108 @@ def test_dragging_a_step_into_a_branch(window):
     drop(panel, data, head.mapTo(panel.viewport(), QPoint(20, 2)))
     assert [s.kind for s in window.document.chain.branches[1].steps] == ["resize", "save"]
     assert window.document.chain.steps == [] and window.document.at == (1, 0)
+
+
+def three():
+    made = Chain("x", [Step("flip"), Step("rotate")])
+    made.branches = [Branch(name, [Step("resize"), Step("save")]) for name in ("Web", "Print", "Social")]
+    return made
+
+
+def names(window):
+    return [b.name for b in window.document.chain.branches]
+
+
+def test_a_click_on_a_branch_hides_its_steps(window):
+    document, panel = window.document, window.panel
+    document.open(three())
+    QApplication.processEvents()
+    left = Qt.MouseButton.LeftButton
+    document.select((1, 0))
+    QTest.mouseClick(panel.tops[0], left)
+    assert (0, 0) not in panel.heads and (1, 0) in panel.heads and panel.form  # the open step stays
+    QTest.mouseClick(panel.tops[1], left)
+    assert (1, 0) not in panel.heads and document.at == (None, 1) and panel.form is None
+    assert not document.dirty
+    QTest.mouseDClick(panel.tops[1], left)  # the second half of a double-click
+    assert (1, 0) not in panel.heads
+    QTest.keyClick(panel.tops[1], Qt.Key.Key_Space)
+    assert (1, 0) in panel.heads and panel.tops[1].hasFocus() and panel.tops[1].ring
+    document.rename_branch(0, "Small")
+    assert (0, 0) not in panel.heads  # still hidden under its new name
+    document.select((0, 1))
+    assert (0, 1) in panel.heads and panel.form  # a selected step is never hidden
+    document.open(three())
+    assert len(panel.heads) == 8
+
+
+def test_a_hidden_problem_shows_on_the_branch(window):
+    broken = three()
+    broken.branches[2].steps[0].settings["width"] = "abc!"
+    window.document.open(broken)
+    window.document.press_branch(2)
+    assert window.panel.counts[2].text() == FIX
+    window.document.press_branch(2)
+    assert window.panel.counts[2].text() != FIX
+
+
+def test_moving_a_branch(window):
+    document, panel = window.document, window.panel
+    document.open(three())
+    QApplication.processEvents()
+    document.select((0, 1))
+    document.press_branch(2)
+    data = QMimeData()
+    data.setData(BRANCH, b"0")
+    view = panel.viewport()
+    drop(panel, data, panel.tops[2].mapTo(view, QPoint(20, 40)))  # below the last branch
+    assert names(window) == ["Print", "Social", "Web"]
+    assert document.at == (2, 1) and panel.form  # the same step stays open
+    assert (1, 0) not in panel.heads  # Social is still hidden
+    document.stack.undo()
+    assert names(window) == ["Web", "Print", "Social"] and document.at == (0, 1)
+    QApplication.processEvents()
+    data.setData(BRANCH, b"2")
+    drop(panel, data, panel.tops[0].mapTo(view, QPoint(20, 0)))
+    assert names(window) == ["Social", "Web", "Print"]
+    document.stack.undo()
+    for target in (1, 2):  # its own place
+        document.move_branch(1, target)
+        assert names(window) == ["Web", "Print", "Social"]
+    document.move_branch(0, 2)
+    assert names(window) == ["Print", "Web", "Social"]
+
+
+def test_dragging_the_top_of_a_branch_moves_it(window, monkeypatch):
+    document, panel = window.document, window.panel
+    document.open(three())
+    QApplication.processEvents()
+
+    def let_go(drag, _):  # the pointer is released above the first branch
+        drop(panel, drag.mimeData(), panel.tops[0].mapTo(panel.viewport(), QPoint(20, 0)))
+
+    monkeypatch.setattr(chain_panel.QDrag, "exec", let_go)
+    top, left = panel.tops[2], Qt.MouseButton.LeftButton
+    QTest.mousePress(top, left, pos=QPoint(60, 18))
+    for y in (10, -20):
+        move = QMouseEvent(
+            QEvent.Type.MouseMove, QPointF(60, y), top.mapToGlobal(QPointF(60, y)), left, left, Qt.KeyboardModifier(0)
+        )
+        QApplication.sendEvent(top, move)
+    assert names(window) == ["Social", "Web", "Print"]
+    assert len(panel.heads) == 8  # a drag is not a click, so nothing is hidden
+
+
+def test_a_step_dropped_on_a_hidden_branch_opens_it(window):
+    document, panel = window.document, window.panel
+    document.open(three())
+    document.press_branch(1)
+    QApplication.processEvents()
+    data = QMimeData()
+    data.setData(MIME, b"(None, 0)")
+    drop(panel, data, panel.tops[1].mapTo(panel.viewport(), QPoint(20, 28)))
+    assert [s.kind for s in document.chain.branches[1].steps] == ["flip", "resize", "save"]
+    assert document.at == (1, 0) and (1, 0) in panel.heads
 
 
 def test_the_picker_searches_and_adds(window):
@@ -637,6 +740,80 @@ def test_a_long_step_shows_its_name_when_it_opens(window):
         head = window.panel.heads[None, 2]
         top = head.mapTo(window.panel.viewport(), QPoint(0, 0)).y()
         assert 0 <= top <= window.panel.viewport().height() - head.height(), kind
+
+
+def test_a_click_on_an_open_step_hides_its_settings(window, photos):
+    load(window, photos, chain(("resize", {"mode": "smaller", "smaller": 0}), ("flip", {}), ("save", {})))
+    document, panel = window.document, window.panel
+    first, second = (None, 0), (None, 1)
+
+    def click(at):
+        QTest.mouseClick(panel.heads[at], Qt.MouseButton.LeftButton)
+
+    document.select(second)
+    click(first)
+    assert document.at == first and panel.form and panel.heads[first].problem == FIX
+    click(first)
+    assert document.at == first and panel.form is None  # still selected
+    assert panel.heads[first].problem not in ("", FIX)  # the whole message, as no form says it now
+    assert not document.dirty  # nothing in the chain changed
+    click(first)
+    assert panel.form
+    click(first)
+    document.switch()
+    document.move(first, (None, 2))
+    assert document.at == second and panel.form is None
+    document.stack.undo()
+    assert document.at == first and panel.form  # an undo shows what it changed
+    click(first)
+    click(second)
+    assert document.at == second and panel.form
+    QTest.keyClick(panel.heads[second], Qt.Key.Key_Space)
+    assert panel.form is None
+    document.add("rotate")
+    assert document.step.kind == "rotate" and panel.form
+    click(document.at)
+    QTest.mouseDClick(panel.heads[document.at], Qt.MouseButton.LeftButton)
+    assert document.step.kind == "rotate" and panel.form is None  # one click counts, not two
+    document.open(chain(("flip", {}), ("save", {})))
+    assert panel.form
+
+
+def test_only_the_keyboard_outlines_a_step(window, photos):
+    load(window, photos, chain(("resize", {}), ("flip", {}), ("save", {})))
+    panel, at = window.panel, (None, 1)
+    QTest.mouseClick(panel.heads[at], Qt.MouseButton.LeftButton)
+    assert panel.heads[at].hasFocus() and not panel.heads[at].ring
+    QTest.keyClick(panel.heads[at], Qt.Key.Key_Space)
+    assert panel.heads[at].hasFocus() and panel.heads[at].ring  # also on the new row
+    QTest.mouseClick(panel.heads[at], Qt.MouseButton.LeftButton)
+    assert not panel.heads[at].ring
+    panel.heads[None, 0].setFocus(Qt.FocusReason.TabFocusReason)
+    assert panel.heads[None, 0].ring
+
+
+def test_resize_by_a_percentage(window, photos):
+    from PIL import Image
+
+    load(window, photos, chain(("resize", {}), ("save", {})))
+    window.document.select((None, 0))
+    form = window.panel.form
+    choice = form.rows["mode"][2]
+    choice.setCurrentIndex(choice.findData("smaller"))
+    choice.activated.emit(choice.currentIndex())
+    shown = {key for key, (_, _, control, _) in form.rows.items() if not control.isHidden()}
+    assert shown == {"mode", "smaller", "method"}
+    edit = form.rows["smaller"][2].main
+    edit.setFocus()
+    edit.selectAll()
+    QTest.keyClicks(edit, "40")
+    settle(window)
+    assert window.document.step.settings["smaller"] == 40 and window.panel.heads[None, 0].detail == "40 % smaller"
+    window.save_files()
+    settle(window)
+    made = sorted((photos / "SnapBelt").iterdir())
+    with Image.open(made[0]) as image:
+        assert image.size == (72, 48)
 
 
 def test_the_lesser_watermark_settings_are_under_more(window):

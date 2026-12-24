@@ -27,10 +27,13 @@ class _Edit(QUndoCommand):
         return True
 
     def redo(self):
+        if not self.first:
+            self.document.folded = False
         self.document._show(self.after, rebuild=not (self.first and self.merge))
         self.first = False
 
     def undo(self):
+        self.document.folded = False  # show what the undo changed
         self.document._show(self.before, rebuild=True)
 
 
@@ -43,11 +46,14 @@ class Document(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.chain, self.at, self.path = Chain(), (None, None), None
+        self.folded = False  # True if the settings of the selected step are hidden
+        self.closed = set()  # names of the branches whose steps are hidden. Not kept in the chain file
         self.stack = QUndoStack(self)
 
     def open(self, chain, path=None):
         self.chain, self.path = chain, path
-        self.at = (None, 0) if chain.steps else (None, None)
+        self.at, self.folded = (None, 0) if chain.steps else (None, None), False
+        self.closed = set()
         self.stack.clear()
         self.changed.emit(True)
 
@@ -88,19 +94,43 @@ class Document(QObject):
             self.chain.name = name  # the file's name, also after an undo
         self.changed.emit(rebuild)
 
-    def edit(self, label, change, merge=None):
-        """change(chain) edits a copy and can return a new selection."""
+    def edit(self, label, change, merge=None, keep=False):
+        """change(chain) edits a copy and can return a new selection. keep leaves a folded step folded."""
         chain = deepcopy(self.chain)
         at = change(chain) or self.at
         if not (self.path or chain.steps or chain.branches):
             chain.name = ""  # nothing is left of the ready-made chain it was named after
         if chain != self.chain:
+            self.folded = self.folded and keep
             self.stack.push(_Edit(self, label, (deepcopy(self.chain), self.at), (chain, at), merge))
 
     def select(self, at):
         if at != self.at:
-            self.at = at
+            self.at, self.folded = at, False
             self.selected.emit()
+
+    def press(self, at):
+        """Open a step, or hide or show the settings of the step that is already selected."""
+        if at != self.at:
+            self.select(at)
+        else:
+            self.folded = not self.folded
+            self.selected.emit()
+
+    def press_branch(self, number):
+        """Hide or show the steps of a branch. A hidden step does not stay selected."""
+        name = self.chain.branches[number].name
+        self.closed ^= {name}
+        if name in self.closed and self.at[0] == number:
+            self.at, self.folded = (None, len(self.chain.steps) - 1 if self.chain.steps else None), True
+        self.selected.emit()
+
+    def is_closed(self, number):
+        """A branch opens by itself when one of its steps is selected, for example after an undo."""
+        name = self.chain.branches[number].name
+        if self.at[0] == number and self.at[1] is not None:
+            self.closed.discard(name)
+        return name in self.closed
 
     def _list(self, chain, branch):
         return chain.steps if branch is None else chain.branches[branch].steps
@@ -139,7 +169,7 @@ class Document(QObject):
             self._list(chain, branch).insert(number, step)
             return branch, number
 
-        self.edit("Move Step", change)
+        self.edit("Move Step", change, keep=True)
 
     def move_by(self, by):
         """Move the selected step up or down, also out of or into a branch next to it."""
@@ -187,7 +217,7 @@ class Document(QObject):
             step = self._list(chain, branch)[number]
             step.on = not step.on
 
-        self.edit("Switch Off Step" if self.step.on else "Switch On Step", change)
+        self.edit("Switch Off Step" if self.step.on else "Switch On Step", change, keep=True)
 
     def note(self, text):
         branch, number = self.at
@@ -195,7 +225,7 @@ class Document(QObject):
         def change(chain):
             self._list(chain, branch)[number].note = text
 
-        self.edit("Change Note", change)
+        self.edit("Change Note", change, keep=True)
 
     # Branches
 
@@ -221,8 +251,26 @@ class Document(QObject):
 
         self.edit("Add Branch", change)
 
+    def move_branch(self, origin, target):
+        """Move a branch to another place. The target counts the places before the move."""
+        order = list(range(len(self.chain.branches)))
+        order.insert(target - (target > origin), order.pop(origin))
+
+        def change(chain):
+            chain.branches[:] = [chain.branches[n] for n in order]
+            branch, number = self.at
+            return (None if branch is None else order.index(branch)), number
+
+        self.edit("Move Branch", change, keep=True)
+
+    def rename_branch(self, number, name):
+        old = self.chain.branches[number].name
+        if old in self.closed:
+            self.closed.add(name)
+        self.change_branch(number, "Rename Branch", lambda branch: setattr(branch, "name", name))
+
     def change_branch(self, number, label, change):
-        self.edit(label, lambda chain: change(chain.branches[number]))
+        self.edit(label, lambda chain: change(chain.branches[number]), keep=True)
 
     def remove_branch(self, number):
         def change(chain):

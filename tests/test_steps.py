@@ -48,11 +48,24 @@ def clear_png(photos):
         ({"width": "240", "enlarge": True}, (240, 160)),
         ({"width": "width / 3"}, (40, 27)),
         ({"width": "1"}, (1, 1)),
+        ({"mode": "smaller", "smaller": 40}, (72, 48)),
+        ({"mode": "smaller", "smaller": "12.5"}, (105, 70)),
+        ({"mode": "smaller", "smaller": 99}, (1, 1)),
+        ({"mode": "larger", "larger": 40}, (168, 112)),
+        ({"mode": "larger", "larger": 100, "width": ""}, (240, 160)),
     ],
 )
 def test_resize(png, settings, size):
     after = apply(png, "resize", settings)
     assert (after.width, after.height) == size
+
+
+def test_resize_by_percent_is_said_and_checked():
+    assert Step("resize", {"width": "60"}).full_settings()["mode"] == "size"  # chains made before this choice
+    step = Step("resize", {"mode": "smaller", "smaller": 40, "width": ""})
+    assert not step.problems() and step.type.summary(step.full_settings()) == "40 % smaller"
+    for wrong in (0, 100, "lots"):
+        assert Step("resize", {"mode": "smaller", "smaller": wrong}).problems()
 
 
 @pytest.mark.parametrize("method", ["sharp", "smooth", "fast", "pixels"])

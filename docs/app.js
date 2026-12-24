@@ -32,19 +32,24 @@ const STEPS = [
   { name: "Save", note: "JPEG, quality 90", size: "social", look: "warm", square: true, branch: "Social", set: save("social", 90) },
 ];
 
-const app = { step: 0, photo: 0, view: "photo", run: "ready", done: 0 };
+const app = { step: 0, folded: false, shut: [], photo: 0, view: "photo", run: "ready", done: 0 };
 let split = 50;
 
 function drawChain() {
   const photo = PHOTOS[app.photo];
   const stop = (step, i) => {
-    const row = `<button type="button" class="stop" data-step="${i}" aria-expanded="${i === app.step}"><img class="${step.square ? "sq" : ""}" src="${src(photo, step.look)}" alt=""><span><b>${step.name}</b><small>${step.note}</small></span></button>`;
+    const row = `<button type="button" class="stop" data-step="${i}" aria-expanded="${i === app.step && !app.folded}"><img class="${step.square ? "sq" : ""}" src="${src(photo, step.look)}" alt=""><span><b>${step.name}</b><small>${step.note}</small></span></button>`;
     if (i !== app.step) return row;
+    if (app.folded) return `<div class="open">${row}</div>`;
     const fields = step.set.map(([label, value, slide]) => `<div>${label}<span${slide === undefined ? `>${value}` : ` class="slide"><i style="--v:${slide}%"></i><u>${value}</u>`}</span></div>`);
     return `<div class="open">${row}<div class="set">${fields.join("")}</div></div>`;
   };
   const rows = STEPS.map(stop);
-  const branch = (name, from, to) => `<div class="branch"><p>${name}<small>8 files</small></p>${rows.slice(from, to).join("")}</div>`;
+  const arrow = '<svg class="ic" viewBox="0 0 16 16"><path d="M5 6.5L8 9.5l3-3"/></svg>';
+  const branch = (name, from, to) => {
+    const shut = app.shut.includes(name) && STEPS[app.step].branch !== name; // The selected step is never hidden.
+    return `<div class="branch"><button type="button" class="fold" data-branch="${name}" aria-expanded="${!shut}">${arrow}${name}<small>8 files</small></button>${shut ? "" : rows.slice(from, to).join("")}</div>`;
+  };
   const chain = $("chain");
   chain.innerHTML = rows.slice(0, 2).join("") + branch("Web", 2, 5) + branch("Social", 5, 7);
   const open = chain.querySelector(".open");
@@ -100,7 +105,7 @@ function setApp(change) {
   $("results").hidden = app.view !== "results";
   press(document.querySelectorAll(".views button"), (b) => b.dataset.view === app.view);
   press($("strip").querySelectorAll("button"), (b) => Number(b.dataset.photo) === app.photo);
-  if ("step" in change || "photo" in change) { drawChain(); drawStage(); }
+  if ("step" in change || "photo" in change || "shut" in change) { drawChain(); drawStage(); }
   if ("run" in change || "done" in change) drawResults();
   drawBar();
 }
@@ -131,10 +136,17 @@ function startApp() {
     const button = event.target.closest("button");
     if (!button) return;
     appAuto = false; // The visitor has taken over.
-    const { step, photo, view } = button.dataset;
+    const { step, photo, view, branch } = button.dataset;
     if (step !== undefined) {
-      setApp({ step: Number(step), view: "photo" });
+      const again = Number(step) === app.step && app.view === "photo"; // A click on the open step hides or shows its settings.
+      setApp({ step: Number(step), view: "photo", folded: again && !app.folded });
       $("chain").querySelector(`[data-step="${step}"]`).focus({ preventScroll: true });
+    } else if (branch) { // A click on the name of a branch hides or shows its steps.
+      const open = button.getAttribute("aria-expanded") === "true";
+      const shut = app.shut.filter((name) => name !== branch);
+      if (!open) setApp({ shut });
+      else setApp({ shut: [...shut, branch], ...(STEPS[app.step].branch === branch && { step: 1, folded: true }) });
+      $("chain").querySelector(`[data-branch="${branch}"]`).focus({ preventScroll: true });
     } else if (photo !== undefined) setApp({ photo: Number(photo) });
     else if (view) setApp({ view });
     else pressGo();

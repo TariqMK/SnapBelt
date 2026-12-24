@@ -78,7 +78,7 @@ button.ctl:hover { background: var(--raise); }
 .stop span { min-width: 0; }
 .stop b { display: block; font-weight: 500; }
 .stop small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
-.open { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--accent); }
+.open { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); }
 .open .stop:hover { background: none; }
 .set { padding: 4px 12px 12px; }
 .set div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; height: 36px; color: var(--text2); white-space: nowrap; }
@@ -88,8 +88,11 @@ button.ctl:hover { background: var(--raise); }
 .slide i::after { content: ""; position: absolute; left: var(--v); top: -5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); }
 .slide u { text-align: right; text-decoration: none; }
 .branch { margin: 8px 0 0 8px; padding-left: 8px; border-left: 2px solid var(--line); }
-.branch p { display: flex; justify-content: space-between; padding: 4px 8px; font-weight: 500; color: var(--text2); }
-.branch p small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.fold { display: flex; align-items: center; gap: 4px; width: 100%; height: 36px; padding: 0 8px 0 4px; border-radius: 10px; font-weight: 500; color: var(--text2); }
+.fold:hover { background: var(--raise); }
+.fold .ic { transform: rotate(-90deg); }
+.fold[aria-expanded=true] .ic { transform: none; }
+.fold small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
 .right { min-width: 0; min-height: 0; }
 .one { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) 40px 96px; background: var(--stage); }
 .stage { container-type: size; display: grid; place-items: center; margin: 24px 24px 8px; }

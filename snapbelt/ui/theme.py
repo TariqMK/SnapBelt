@@ -27,6 +27,7 @@ ICONS = {
     "close": "M4 4l8 8M12 4l-8 8",
     "up": "M5 9.5L8 6.5l3 3",
     "down": "M5 6.5L8 9.5l3-3",
+    "right": "M6.5 5L9.5 8l-3 3",
     # For steps, while there is no photo to show
     "size": "M2.5 2.5h11v11h-11zM5.5 10.5l5-5M7.5 5.5h3v3",
     "resize": "M2.5 6V2.5H6M2.5 2.5l4 4M13.5 10v3.5H10M13.5 13.5l-4-4",
@@ -175,7 +176,7 @@ QInputDialog QPushButton:default { background: @accent; color: @on; border-color
 #views QPushButton { background: transparent; border: 1px solid transparent; border-radius: 6px; color: @text2; height: 26px; }
 #views QPushButton:checked { background: @picked; color: @text; }
 #views QPushButton:focus { border: 2px solid @accent; padding: 0 11px; height: 24px; }
-#open { background: @card; border: 1px solid @accent; border-radius: 10px; }
+#open { background: @card; border: 1px solid @edge; border-radius: 10px; }
 #foot { background: @panel; border-top: 1px solid @line; }
 #version { background: transparent; border: 1px solid transparent; border-radius: 6px; color: @muted; font-size: 12px;
     padding: 0 6px; height: 20px; }

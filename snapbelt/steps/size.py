@@ -44,16 +44,62 @@ class Resize(Mover):
     kind, label, group = "resize", "Resize", "Size and shape"
     resizes, compare = True, "after"
     fields = (
-        Field("width", "Width", "length", "1920 px", low=0.01, optional=True, help="Leave empty to follow the height."),
-        Field("height", "Height", "length", "", low=0.01, optional=True, help="Leave empty to follow the width."),
+        Field(
+            "mode",
+            "Resize by",
+            "choice",
+            "size",
+            (("size", "Width and height"), ("smaller", "Percent smaller"), ("larger", "Percent larger")),
+        ),
+        Field(
+            "smaller",
+            "Smaller by %",
+            "number",
+            50,
+            low=1,
+            high=99,
+            shown_if=("mode", ("smaller",)),
+            help="40 makes a photo of 1000 px 600 px wide. The height changes in the same way.",
+        ),
+        Field(
+            "larger",
+            "Larger by %",
+            "number",
+            50,
+            low=1,
+            high=400,
+            shown_if=("mode", ("larger",)),
+            help="40 makes a photo of 1000 px 1400 px wide. The height changes in the same way.",
+        ),
+        Field(
+            "width",
+            "Width",
+            "length",
+            "1920 px",
+            low=0.01,
+            optional=True,
+            shown_if=("mode", ("size",)),
+            help="Leave empty to follow the height.",
+        ),
+        Field(
+            "height",
+            "Height",
+            "length",
+            "",
+            low=0.01,
+            optional=True,
+            shown_if=("mode", ("size",)),
+            help="Leave empty to follow the width.",
+        ),
         Field(
             "fit",
             "If both are set",
             "choice",
             "inside",
             (("inside", "Fit inside, keep proportions"), ("stretch", "Stretch to the exact size")),
+            shown_if=("mode", ("size",)),
         ),
-        Field("enlarge", "Make small images larger", "switch", False),
+        Field("enlarge", "Make small images larger", "switch", False, shown_if=("mode", ("size",))),
         Field(
             "method",
             "Method",
@@ -71,18 +117,24 @@ class Resize(Mover):
 
     @classmethod
     def problems(cls, settings):
-        if settings["width"] in ("", None) and settings["height"] in ("", None):
+        if settings["mode"] == "size" and settings["width"] in ("", None) and settings["height"] in ("", None):
             return ["Set a width, a height, or both."]
         return []
 
     @classmethod
     def summary(cls, settings):
+        if settings["mode"] != "size":
+            return f"{settings[settings['mode']]} % {settings['mode']}"
         sizes = [f"{name} {with_unit(settings[key])}" for key, name in (("width", "Width"), ("height", "Height"))
                  if settings[key] not in ("", None)]  # fmt: skip
         return ", ".join(sizes).replace(", H", ", h")
 
     @classmethod
     def new_size(cls, image, values):
+        if values["mode"] != "size":
+            share = values.number(values["mode"]) / 100
+            scale = 1 - share if values["mode"] == "smaller" else 1 + share
+            return whole_size(image.width * scale, image.height * scale)
         width = values.length("width", image.width, image.dpi) if values.is_set("width") else None
         height = values.length("height", image.height, image.dpi) if values.is_set("height") else None
         across = width / image.width if width else None

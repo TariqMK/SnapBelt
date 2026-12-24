@@ -26,6 +26,7 @@ from .form import Form, marked
 from .theme import colour, draw_icon, icon, step_icon, tone
 
 MIME = "application/x-snapbelt-step"
+BRANCH = "application/x-snapbelt-branch"
 FIX = "Needs a fix"
 
 
@@ -73,20 +74,81 @@ def draw_thumb(painter, image, box, radius=4):
     return place
 
 
-class Head(QAbstractButton):
+class Row(QAbstractButton):
+    """A row of the chain that can be clicked, and dragged to another place."""
+
+    kind = ""  # what a drag of it carries
+
+    def __init__(self, at):
+        super().__init__()
+        self.at, self.pressed_at = at, None
+        self.ring = False  # True while the keyboard is in use. A click needs no outline.
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def paint_back(self, painter, inside, hover=True):
+        """The light behind the pointer, and the outline for the keyboard."""
+        if self.underMouse() and hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(colour("raise"))
+            painter.drawRoundedRect(inside, 10, 10)
+        if self.hasFocus() and self.ring:
+            painter.setPen(QPen(colour("accent"), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(inside, 10, 10)
+
+    def focusInEvent(self, event):
+        why = Qt.FocusReason
+        if event.reason() in (why.TabFocusReason, why.BacktabFocusReason, why.ShortcutFocusReason):
+            self.ring = True
+        elif event.reason() == why.MouseFocusReason:
+            self.ring = False
+        super().focusInEvent(event)
+
+    def keyPressEvent(self, event):
+        self.ring = True
+        self.update()
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        self.pressed_at, self.ring = event.position().toPoint(), False
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """The first click has opened or closed the row. The second must not take that back."""
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        far = self.pressed_at and (event.position().toPoint() - self.pressed_at).manhattanLength()
+        if (
+            self.kind
+            and far
+            and far >= QApplication.startDragDistance()
+            and event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            self.pressed_at = None
+            self.setDown(False)
+            data, drag = QMimeData(), QDrag(self)
+            data.setData(self.kind, repr(self.at).encode())
+            drag.setMimeData(data)
+            drag.setPixmap(self.grab())
+            drag.setHotSpot(QPoint(40, self.height() // 2))
+            drag.exec(Qt.DropAction.MoveAction)
+
+
+class Head(Row):
     """The clickable part of a step: picture, name and settings in a few words."""
 
     remove = Signal()
 
     def __init__(self, title, detail, at=None, dim=False, problem="", sign="size"):
-        super().__init__()
-        self.title, self.detail, self.at, self.dim, self.problem = title, detail, at, dim, problem
+        super().__init__(at)
+        self.kind = MIME if at else ""
+        self.title, self.detail, self.dim, self.problem = title, detail, dim, problem
         self.sign = sign  # the icon that stands in for the picture
-        self.image, self.pressed_at, self.room, self.selection = None, None, 0, ""
+        self.image, self.room, self.selection = None, 0, ""
         self.setFixedHeight(64 if at else 52)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.describe()
 
     @property
@@ -109,14 +171,7 @@ class Head(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         inside = self.rect().adjusted(1, 1, -1, -1)
-        if self.underMouse() and not self.room:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(colour("raise"))
-            painter.drawRoundedRect(inside, 10, 10)
-        if self.hasFocus():
-            painter.setPen(QPen(colour("accent"), 2))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(inside, 10, 10)
+        self.paint_back(painter, inside, hover=not self.room)
         left = 8
         if self.at:
             box = QRect(8, 8, 72, 48)
@@ -153,21 +208,36 @@ class Head(QAbstractButton):
         else:
             super().keyPressEvent(event)
 
-    def mousePressEvent(self, event):
-        self.pressed_at = event.position().toPoint()
-        super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event):
-        far = self.pressed_at and (event.position().toPoint() - self.pressed_at).manhattanLength()
-        if self.at and far and far >= QApplication.startDragDistance() and event.buttons() & Qt.MouseButton.LeftButton:
-            self.pressed_at = None
-            self.setDown(False)
-            data, drag = QMimeData(), QDrag(self)
-            data.setData(MIME, repr(self.at).encode())
-            drag.setMimeData(data)
-            drag.setPixmap(self.grab())
-            drag.setHotSpot(QPoint(40, 32))
-            drag.exec(Qt.DropAction.MoveAction)
+class BranchHead(Row):
+    """The top of a branch. A click hides or shows its steps."""
+
+    kind = BRANCH
+
+    def __init__(self, name, number, closed):
+        super().__init__(number)
+        self.closed = closed
+        self.setFixedHeight(36)
+        self.setAccessibleName(f"Branch {name}")
+        self.setAccessibleDescription("Steps hidden" if closed else "Steps shown")
+        self.setToolTip(
+            "Click to show the steps. Drag to move the branch."
+            if closed
+            else "Click to hide the steps. Drag to move the branch."
+        )
+        box = QHBoxLayout(self)
+        box.setContentsMargins(28, 0, 40, 0)
+        self.count = tone(QLabel(), "muted")
+        box.addWidget(tone(QLabel(name), "text2"), 1)
+        box.addWidget(self.count)
+        for label in self.findChildren(QLabel):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.paint_back(painter, self.rect().adjusted(1, 1, -1, -1))
+        draw_icon(painter, "right" if self.closed else "down", QRect(8, 10, 16, 16), colour("text2").name())
 
 
 def small_button(name, words, work):
@@ -238,7 +308,7 @@ class ChainPanel(QScrollArea):
             return
         head, step = self.heads.get(self.document.at), self.document.step
         if head and step:
-            head.detail, head.problem = self._words(step, True)
+            head.detail, head.problem = self._words(step, not self.document.folded)
             head.describe()
         self._show_selections()
 
@@ -263,9 +333,12 @@ class ChainPanel(QScrollArea):
     def build(self):
         """Make every row again. The rows are few, and this keeps them right."""
         images = {at: head.image for at, head in self.heads.items()}
-        focus = self.widget() and self.widget().isAncestorOf(QApplication.focusWidget() or self)
+        focused = QApplication.focusWidget()
+        focus = self.widget() and self.widget().isAncestorOf(focused or self)
+        ring = getattr(focused, "ring", isinstance(focused, QToolButton))  # only the keyboard focuses a small button
         spot = self.verticalScrollBar().value()
-        self.heads, self.lanes, self.form, self.counts = {}, {None: []}, None, {}
+        held = focused.at if isinstance(focused, BranchHead) else None
+        self.heads, self.lanes, self.form, self.counts, self.tops = {}, {None: []}, None, {}, {}
         inside = QFrame()
         inside.setObjectName("chainInside")
         box = QVBoxLayout(inside)
@@ -311,8 +384,12 @@ class ChainPanel(QScrollArea):
         inside.layout().activate()
         self.verticalScrollBar().setValue(spot)
         head = self.heads.get(self.document.at)
-        if head:
+        if focus and held in self.tops:
+            self.tops[held].ring = ring
+            self.tops[held].setFocus()
+        elif head:
             if focus:
+                head.ring = ring
                 head.setFocus()
             self.ensureWidgetVisible(head.parentWidget() if self.form else head, 0, 24)
             top = head.mapTo(inside, QPoint(0, 0)).y() - 8
@@ -349,9 +426,9 @@ class ChainPanel(QScrollArea):
 
     def _row(self, at):
         step = self.document.steps(at[0])[at[1]]
-        detail, problem = self._words(step, at == self.document.at)
+        detail, problem = self._words(step, at == self.document.at and not self.document.folded)
         head = Head(step.label, detail, at, not step.on, problem, step_icon(step))
-        head.clicked.connect(lambda: self.document.select(at))
+        head.clicked.connect(lambda: self.document.press(at))
         head.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         head.customContextMenuRequested.connect(lambda point: self._menu(at, point))
         head.remove.connect(lambda: self._remove(at))
@@ -373,7 +450,8 @@ class ChainPanel(QScrollArea):
         head.bin = small_button("bin", f"Remove {step.label}", lambda: self._remove(at))
         head.bin.setParent(head)
         head.installEventFilter(self)
-        if step.type:
+        head.setAccessibleDescription("Settings hidden" if self.document.folded else "Settings shown")
+        if step.type and not self.document.folded:
             self.form = Form(step, self.opened)
             self.form.changed.connect(self._set)
             self.show_where()
@@ -405,21 +483,22 @@ class ChainPanel(QScrollArea):
         box = QVBoxLayout(lane)
         box.setContentsMargins(10, 0, 0, 0)
         box.setSpacing(0)
-        top = QHBoxLayout()
-        top.setContentsMargins(8, 0, 4, 0)
-        name = tone(QLabel(branch.name), "text2")
-        count = tone(QLabel(), "muted")
-        self.counts[number] = count
+        closed = self.document.is_closed(number)
+        top = self.tops[number] = BranchHead(branch.name, number, closed)
+        top.clicked.connect(lambda: self.document.press_branch(number))
+        top.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        top.customContextMenuRequested.connect(lambda point: self.branch_menu.emit(number, top.mapToGlobal(point)))
+        self.counts[number] = top.count
         dots = small_button("dots", f"More for {branch.name}", lambda: None)
         dots.clicked.connect(lambda: self.branch_menu.emit(number, dots.mapToGlobal(QPoint(0, 30))))
-        top.addWidget(name, 1)
-        top.addWidget(count)
-        top.addWidget(dots)
-        box.addLayout(top)
+        dots.setParent(top)
+        top.dots = dots
+        top.installEventFilter(self)
+        box.addWidget(top)
         self.lanes[number] = []
-        for step in range(len(branch.steps)):
+        for step in range(0 if closed else len(branch.steps)):
             box.addWidget(self._row((number, step)))
-        if not branch.steps:
+        if not branch.steps and not closed:
 
             def add():
                 self.document.at = (number, None)
@@ -432,8 +511,9 @@ class ChainPanel(QScrollArea):
 
     def eventFilter(self, head, event):
         if event.type() == QEvent.Type.Resize and hasattr(head, "dots"):
-            head.dots.move(head.width() - 36, 8)
-            head.bin.move(head.width() - 64, 8)
+            head.dots.move(head.width() - 36, 8 if hasattr(head, "bin") else 4)
+            if hasattr(head, "bin"):
+                head.bin.move(head.width() - 64, 8)
         return super().eventFilter(head, event)
 
     def show_counts(self, counts):
@@ -441,9 +521,21 @@ class ChainPanel(QScrollArea):
         self.words = counts
         for number, label in self.counts.items():
             branch = self.document.chain.branches[number]
-            label.setText("Off" if not branch.on else counts.get(number, ""))
+            wrong = branch.on and self.document.is_closed(number) and any(s.on and s.problems() for s in branch.steps)
+            label.setText("Off" if not branch.on else FIX if wrong else counts.get(number, ""))
+            tone(label, "bad" if wrong else "muted")
 
-    # Dragging a step to another place
+    # Dragging a step or a branch to another place
+
+    def _branch_slots(self):
+        """Every place a branch can go, as (height in the view, left edge, number)."""
+        found = []
+        for number in range(len(self.document.chain.branches)):
+            frame = self.lanes[number, "frame"]
+            top = frame.mapTo(self.viewport(), QPoint(0, 0))
+            found.append((top.y() - 4, top.x(), number))
+            low = top.y() + frame.height() + 4
+        return [*found, (low, top.x(), len(found))] if found else []
 
     def _slots(self):
         """Every place a step can go, as (height in the view, left edge, (branch, number))."""
@@ -465,7 +557,7 @@ class ChainPanel(QScrollArea):
         return found
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasFormat(MIME):
+        if event.mimeData().hasFormat(MIME) or event.mimeData().hasFormat(BRANCH):
             event.acceptProposedAction()
         else:
             event.ignore()  # photos dropped here go to the window
@@ -482,9 +574,13 @@ class ChainPanel(QScrollArea):
             bar.setValue(bar.value() + (-12 if edge < 32 else 12))
 
     def _nearest(self, event):
-        if not event.mimeData().hasFormat(MIME):
+        if event.mimeData().hasFormat(BRANCH):
+            slots = self._branch_slots()
+        elif event.mimeData().hasFormat(MIME):
+            slots = self._slots()
+        else:
             return None
-        return min(self._slots(), key=lambda s: abs(s[0] - event.position().y()), default=None)
+        return min(slots, key=lambda s: abs(s[0] - event.position().y()), default=None)
 
     def dragLeaveEvent(self, event):
         self.line.hide()
@@ -492,7 +588,10 @@ class ChainPanel(QScrollArea):
     def dropEvent(self, event):
         self.line.hide()
         slot = self._nearest(event)
-        if slot:
+        if slot and event.mimeData().hasFormat(BRANCH):
+            event.acceptProposedAction()
+            self.document.move_branch(int(bytes(event.mimeData().data(BRANCH))), slot[2])
+        elif slot:
             branch, number = bytes(event.mimeData().data(MIME)).decode().strip("()").split(", ")
             origin = None if branch == "None" else int(branch), int(number)
             event.acceptProposedAction()

@@ -98,6 +98,8 @@ Change the path if SnapBelt is in another folder.
 
 The first step that you add brings a **Save** step with it. To add more photos later, open the **Add** menu.
 
+Select the top of an open step to hide its settings. Select it again to show them.
+
 New files go into a folder named `SnapBelt` next to each photo. To change this, open the **Save** step and select **Choose Folder…**.
 
 > [!NOTE]
@@ -112,6 +114,25 @@ Select **Edit > Undo** to put the step back.
 
 > [!NOTE]
 > **Clear Chain** removes every step and starts a new chain. **Edit > Undo** cannot bring the steps back. SnapBelt asks first if the chain has changes that are not saved.
+
+### Make photos smaller or larger by a percentage
+
+1. Select **Add Step**, then **Resize**.
+2. In **Resize by**, select **Percent smaller** or **Percent larger**.
+3. Type the percentage. For example, 40 % smaller makes a photo of 1000 px 600 px wide.
+
+The width and the height change by the same percentage. To set an exact size, select **Width and height**.
+
+### Make several versions with branches
+
+1. Select **Add Branch** and type a name, for example `Web`.
+2. Select **Add Step** and choose a step. It goes before the **Save** step of the new branch.
+3. Repeat these steps for each version.
+
+Steps above the branches change every version. Steps in a branch change only that version.
+
+- To hide the steps of a branch, select its name. Select it again to show them.
+- To move a branch, drag its name. You can also select **⋯**, then **Move Branch Up** or **Move Branch Down**.
 
 ### Save only some of the photos
 

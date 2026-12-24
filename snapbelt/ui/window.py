@@ -753,7 +753,7 @@ class Window(QMainWindow):
                     return
                 problem = d.name_problem(name, number)
                 if not problem:
-                    d.change_branch(number, "Rename Branch", lambda b, name=name: setattr(b, "name", name))
+                    d.rename_branch(number, name)
                     return
                 self.ask(problem, ["Each branch needs its own name."])
 
@@ -762,6 +762,10 @@ class Window(QMainWindow):
 
         menu.addAction("Rename…", rename)
         menu.addAction("Duplicate Branch", lambda: d.duplicate_branch(number))
+        up = menu.addAction("Move Branch Up", lambda: d.move_branch(number, number - 1))
+        up.setEnabled(number > 0)
+        down = menu.addAction("Move Branch Down", lambda: d.move_branch(number, number + 2))
+        down.setEnabled(number + 1 < len(d.chain.branches))
         original = menu.addAction("Start From the Original Photo", lambda: flip("from_original", "Change Branch Start"))
         original.setCheckable(True)
         original.setChecked(branch.from_original)
@@ -787,7 +791,7 @@ class Window(QMainWindow):
         if not text.isdecimal() or not SMALLEST <= int(text) <= LARGEST:
             self.ask("The size was not changed", [f"Type a whole number from {SMALLEST} to {LARGEST:,}."])
             return
-        self.document.edit("Change Size for PDF and SVG", lambda chain: setattr(chain, "vector", int(text)))
+        self.document.edit("Change Size for PDF and SVG", lambda chain: setattr(chain, "vector", int(text)), keep=True)
 
     def _chain_changed(self, rebuild):
         for source in self.sources:

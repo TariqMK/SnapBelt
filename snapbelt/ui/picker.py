@@ -24,7 +24,7 @@ CATEGORIES = {"Flow": "Filter"}  # a clearer name for a group
 HEADINGS = {"many files each": "Several files from each photo", "one for all": "One file from all photos"}
 # What each step does, in one line. A test checks that every step has one.
 ABOUT = {
-    "resize": "Make photos smaller or larger",
+    "resize": "Change the size in pixels or percent",
     "crop": "Cut to a size or shape, or add space",
     "auto-crop": "Cut off plain edges",
     "rotate": "Turn by any angle",
