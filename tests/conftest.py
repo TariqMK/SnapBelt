@@ -1,7 +1,9 @@
 """Made-up images and small helpers shared by the tests."""
 
 import io
+import os
 import struct
+import sys
 
 import numpy as np
 import pytest
@@ -10,6 +12,9 @@ from PIL import ExifTags, Image
 from snapbelt.engine.chain import Branch, Chain, Step
 from snapbelt.engine.files import find_images
 from snapbelt.engine.runner import make_plan, run
+
+if sys.platform == "win32":  # Qt has no fonts there without a display, and then every width is wrong
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 
 SECRET = b"SECRETPLACE"
 XMP = (

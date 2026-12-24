@@ -16,7 +16,7 @@ body:
       placeholder: |
         1. Added a folder of 200 photos
         2. Opened the ready-made chain "Web photos"
-        3. Selected Save Files, and 3 photos failed
+        3. Selected Save Photos, and 3 photos failed
     validations:
       required: true
   - type: input

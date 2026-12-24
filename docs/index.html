@@ -56,14 +56,14 @@
         <div class="title"><i></i><i></i><i></i><span>SnapBelt</span></div>
         <div class="bar">
           <span class="ctl name">Web and social<svg class="ic" viewBox="0 0 16 16"><path d="M5 6.5L8 9.5l3-3"/></svg></span>
-          <span class="ctl add"><svg class="ic" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>Add Photos</span>
+          <span class="ctl add">Add<svg class="ic" viewBox="0 0 16 16"><path d="M5 6.5L8 9.5l3-3"/></svg></span>
           <div class="views" role="group" aria-label="View">
             <button type="button" data-view="photo" aria-pressed="true">One Photo</button>
             <button type="button" data-view="results" aria-pressed="false">All Results</button>
           </div>
           <div class="progress" id="progress"><i></i></div>
           <div class="status"><span id="line1">8 photos, 16 new files</span><span id="line2">Originals stay as they are</span></div>
-          <button type="button" class="ctl go" id="go">Save 16 Files</button>
+          <button type="button" class="ctl go" id="go">Save Photos</button>
         </div>
         <div class="body">
           <div class="chain" id="chain"></div>
@@ -131,7 +131,7 @@
       <article class="panel">
         <div class="text"><h3>Undo a whole save at once</h3><p>Replaced your originals? Undo puts every one of them back as it was, until the next time you change originals.</p></div>
         <div class="undo" id="undo">
-          <div class="ubar"><div class="status"><span id="u1">8 files replaced</span><span id="u2">You will be asked first</span></div><button type="button" class="ctl go" id="ugo">Save 8 Files</button></div>
+          <div class="ubar"><div class="status"><span id="u1">8 files replaced</span><span id="u2">You will be asked first</span></div><button type="button" class="ctl go" id="ugo">Save Photos</button></div>
           <div class="ugrid" id="ugrid"></div>
           <div class="ask" id="ask" role="group" aria-label="Replace 8 originals?" inert><div><b>Replace 8 originals?</b><p>Undo can bring them back, until the next time you change originals.</p><span><button type="button" class="ctl" id="uno">Cancel</button><button type="button" class="ctl go" id="uyes">Replace and Save</button></span></div></div>
         </div>

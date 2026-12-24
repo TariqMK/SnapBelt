@@ -52,12 +52,13 @@ from ..engine.preview import Look, Opened, look, look_together, up_to
 from ..engine.runner import CREATE, DELETE, LATER, LEAVE, MOVE, REPLACE, make_plan, retry_of, run
 from ..engine.undo import records, undo_last
 from ..engine.vectors import LARGEST, SMALLEST
-from .chain_panel import ChainPanel
+from .chain_panel import ChainPanel, Grip, MenuButton
 from .document import Document
+from .form import marked
 from .memory import Memory
 from .photos import SOURCE, Cell, Photos, Results, Stage, Strip
 from .picker import Picker
-from .theme import dress, icon, tone, window_icon
+from .theme import dress, tone, window_icon
 from .work import Overtaken, Previews, Task, draw_svg, to_image
 
 log = logging.getLogger(__name__)
@@ -74,6 +75,8 @@ READY_MADE = {
         [Step("remove-metadata"), Step("save", {"name": "{name}-clean"})],
     ),
 }
+MOST_DETAIL = 6000  # the longest side of a zoomed preview, in pixels
+NARROW = 304  # the least width of the chain
 KEPT = "Undo can bring them back, until the next time you change originals."
 TRASH = "Recycle Bin" if sys.platform == "win32" else "Trash"
 MOST_LINES = 100  # of each kind in the log, for one run
@@ -109,9 +112,9 @@ class Pictures(dict):
         return self.sketches[place][0] if place in self.sketches else self[place][0]
 
 
-def paint_looks(chain, source, limit, opened):
+def paint_looks(chain, source, limit, opened, last=0):
     """Run a chain on a reduced copy, and turn every stage into an image."""
-    looks, made, seen = look(chain, source, limit, opened), Pictures(), {}
+    looks, made, seen = look(chain, source, limit, opened, last=last), Pictures(), {}
 
     def image(item):
         # A step that changes no pixels, such as Save, shares its picture with the one before.
@@ -160,7 +163,7 @@ class Window(QMainWindow):
         self.data_folder, self.memory = data, Memory(data)
         self.document = Document(self)
         self.sources, self.photo, self.versions = [], 0, {}
-        self.mode, self.task, self.tasks = IDLE, None, set()
+        self.mode, self.task, self.tasks, self.came_from = IDLE, None, set(), None
         self.plan, self.plan_problem, self.planner = None, "", None
         self.report, self.saved, self.gone, self.undone = None, set(), set(), ""
         self.opened, self.previews, self.recent_keys = Opened(), Previews(self), {}
@@ -169,9 +172,9 @@ class Window(QMainWindow):
 
         self.setWindowTitle(f"SnapBelt v{__version__}[*]")
         self.setMinimumSize(900, 620)
-        # The last window may have been on a larger screen. Leave room for the title bar too.
+        # The last window may have been on a larger screen. Leave room for the title bar and Windows' borders.
         room, (width, height) = self.screen().availableGeometry(), self.memory.size()
-        self.resize(min(width, room.width()), min(height, room.height() - 40))
+        self.resize(min(width, room.width() - 16), min(height, room.height() - 40))
         self.setAcceptDrops(True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
 
@@ -184,7 +187,7 @@ class Window(QMainWindow):
         self._menus()
         self.document.changed.connect(self._chain_changed)
         self.document.selected.connect(self._selected)
-        self.document.stack.cleanChanged.connect(lambda clean: self.setWindowModified(not clean))
+        self.document.stack.cleanChanged.connect(self._clean_changed)
         QApplication.styleHints().colorSchemeChanged.connect(self._restyle)
         self._show_all()
         self.panel.setFocus()
@@ -203,11 +206,15 @@ class Window(QMainWindow):
             made.clicked.connect(lambda: work())
             return made
 
-        self.name_button = tone(QPushButton(), "name", "kind")
-        self.name_button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)  # puts the arrow after the name
-        self.add_button = button("Add Photos", self.add_photos)
-        self.add_button.setAccessibleName("Add Photos")
-        self.add_button.setToolTip("Add Photos")
+        self.name_button = tone(MenuButton(), "name", "kind")
+        self.save_chain_button = button("Save Chain", self.save_chain)
+        self.save_chain_button.setToolTip("Save these steps in a file, to use them again. This saves no photos.")
+        self.add_button = MenuButton("Add")
+        self.add_button.setAccessibleName("Add photos or a folder")
+        add_menu = QMenu(self.add_button)
+        add_menu.addAction("Photos…", lambda: self.add_photos())
+        add_menu.addAction("Folder…", lambda: self.add_folder())
+        self.add_button.setMenu(add_menu)
         self.views = QWidget(objectName="views")
         self.views.setFixedHeight(32)
         both = QHBoxLayout(self.views)
@@ -229,12 +236,12 @@ class Window(QMainWindow):
             words.addWidget(label)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
-        self.save_button = button("Save Files", self.save_files, "main")
+        self.save_button = button("Save Photos", self.save_files, "main")
         self.retry_button = button("Retry Failed", self.retry)
         self.show_button = button("Show Files", self.show_files)
-        self.undo_button = button("Undo", self.undo_save)
+        self.undo_button = button("Undo Save", self.undo_save)
         self.cancel_button = button("Cancel", self.cancel)
-        for widget in (self.name_button, self.add_button, self.views):
+        for widget in (self.name_button, self.save_chain_button, self.add_button, self.views):
             row.addWidget(widget)
         row.addStretch(1)
         row.addLayout(words)
@@ -242,16 +249,18 @@ class Window(QMainWindow):
             row.addWidget(widget)
         row.addWidget(self.cancel_button)
 
-        self.panel = ChainPanel(self.document, READY_MADE)
+        self.panel = ChainPanel(self.document, READY_MADE, self._where, self._matches)
         self.panel.add_step.connect(self.pick_step)
         self.panel.add_branch.connect(self.add_branch)
         self.panel.open_chain.connect(self.open_chain)
+        self.panel.clear.connect(self.new_chain)
         self.panel.ready_made.connect(self.use_ready_made)
         self.panel.step_menu.connect(lambda point: self.step_menu.exec(point))
         self.panel.branch_menu.connect(self._branch_menu)
         self.panel.drawn.connect(self._chain_pictures)
 
         self.stage = Stage()
+        self.stage.zoomed.connect(self._show_stage)
         self.model = Photos(self, self._cell)
         self.strip, self.results = Strip(self.model), Results(self.model)
         self.strip.selectionModel().currentChanged.connect(self._photo_chosen)
@@ -289,6 +298,10 @@ class Window(QMainWindow):
         row.addStretch()
         left.addWidget(foot)
         across.addLayout(left)
+        self.grip = Grip(self.panel)
+        self.grip.moved.connect(self._set_panel)
+        self.grip.reset.connect(lambda: self._set_panel(None))
+        across.addWidget(self.grip)
         across.addWidget(self.pages, 1)
         whole = QWidget()
         down = QVBoxLayout(whole)
@@ -297,7 +310,6 @@ class Window(QMainWindow):
         down.addWidget(self.bar)
         down.addWidget(body, 1)
         self.setCentralWidget(whole)
-        self._icons()
 
     def _drop_page(self, button):
         page = QFrame(objectName="drop")
@@ -321,10 +333,6 @@ class Window(QMainWindow):
         column.addStretch()
         return page
 
-    def _icons(self):
-        self.name_button.setIcon(icon("down"))
-        self.add_button.setIcon(icon("plus"))
-
     def _menus(self):
         def add(menu, text, work, keys=None):
             action = QAction(text, self)
@@ -346,11 +354,18 @@ class Window(QMainWindow):
             add(ready, name, lambda name=name: self.use_ready_made(name))
         save = add(file, "Save Chain", self.save_chain, K.Save)
         save_as = add(file, "Save Chain As…", self.save_chain_as, "Ctrl+Shift+S")
-        chain_menu.addActions([new, open_])
+
+        def plain(action):
+            """The same command without its shortcut, which is in the File menu."""
+            chain_menu.addAction(action.text(), action.trigger)
+
+        plain(new)
+        plain(open_)
         chain_menu.addMenu(self.recent_menu)
         chain_menu.addMenu(ready)
         chain_menu.addSeparator()
-        chain_menu.addActions([save, save_as])
+        plain(save)
+        plain(save_as)
         self.name_button.setMenu(chain_menu)
         file.addSeparator()
         self.add_action = add(file, "Add Photos…", self.add_photos, "Ctrl+Shift+O")
@@ -362,7 +377,7 @@ class Window(QMainWindow):
         self.strip.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.clear_action = add(file, "Remove All Photos From List", self.clear_photos)
         file.addSeparator()
-        self.save_action = add(file, "Save Files", self.save_files, "Ctrl+Return")
+        self.save_action = add(file, "Save Photos", self.save_files, "Ctrl+Return")
         self.show_action = add(file, "Show Files", self.show_files)
         self.undo_save_action = add(file, "Undo Last Save…", self.undo_save_later)
         file.aboutToShow.connect(self._file_menu_opens)
@@ -387,7 +402,7 @@ class Window(QMainWindow):
         self.note_action = add(chain, "Add Note…", self.edit_note)
         chain.addSeparator()
         self.switch_action = add(chain, "Switch Off", d.switch)
-        self.remove_action = add(chain, "Remove", d.remove, "Ctrl+Backspace")
+        self.remove_action = add(chain, "Remove Step", d.remove, "Ctrl+Backspace")
         self.step_menu = QMenu(self)
         self.step_menu.addActions([self.up_action, self.down_action, self.copy_action, self.note_action])
         self.step_menu.addSeparator()
@@ -401,6 +416,13 @@ class Window(QMainWindow):
             action.setCheckable(True)
             group.addAction(action)
         self.photo_action.setChecked(True)
+        view.addSeparator()
+        self.zoom_actions = [
+            add(view, "Zoom In", lambda: self.stage.zoom_by(1.5), K.ZoomIn),
+            add(view, "Zoom Out", lambda: self.stage.zoom_by(1 / 1.5), K.ZoomOut),
+            add(view, "Zoom to 100 %", lambda: self.stage.set_zoom(1), "Ctrl+Shift+0"),
+            add(view, "Fit Photo", lambda: self.stage.set_zoom(None), "Ctrl+0"),
+        ]
         view.addSeparator()
         self.back_action = add(view, "Previous Photo", lambda: self.step_photo(-1), "Ctrl+[")
         self.next_action = add(view, "Next Photo", lambda: self.step_photo(1), "Ctrl+]")
@@ -418,9 +440,12 @@ class Window(QMainWindow):
 
     # Questions and messages. Tests replace ask().
 
-    def ask(self, title, texts, buttons=("OK",)):
-        """Show a question. Returns the number of the button, or 0 for the first one, which is always safe."""
-        return self.talk(title, texts, buttons)
+    def ask(self, title, texts, buttons=("OK",), default=0):
+        """Show a question. Returns the number of the button, or 0 for the first one, which is always safe.
+
+        default is the button that Enter presses. Leave it at 0 where another button changes or removes files.
+        """
+        return self.talk(title, texts, buttons, default=default)
 
     def talk(self, title, texts, buttons=("Close",), window=None, more="", details="", default=0):
         """A dialog. more is the name of a button that opens details, a long text."""
@@ -456,7 +481,7 @@ class Window(QMainWindow):
                 row.addWidget(toggle)
         row.addStretch()
         for number, text in enumerate(buttons):
-            button = tone(QPushButton(text), "main" if number == len(buttons) - 1 else "plain", "kind")
+            button = tone(QPushButton(text), "main" if number == default else "plain", "kind")
             button.clicked.connect(lambda _=False, number=number: dialog.done(number))
             button.setAutoDefault(number == default)
             button.setDefault(number == default)
@@ -478,6 +503,8 @@ class Window(QMainWindow):
         """Run work(task) in the background. The bar shows it, with Cancel."""
         task = self._background(work, done, self._task_failed, self._task_stopped)
         self.mode, self.task, self.began, self.undone = mode, task, time.monotonic(), ""
+        if mode != SAVING:  # that follows CHECKING, which already hid the button
+            self.came_from = self.focusWidget()
         task.progress.connect(self._show_progress)
         self._show_progress(0, 0, "")
         self._show_bar()
@@ -492,11 +519,15 @@ class Window(QMainWindow):
 
     def _finish(self, task, then, result):
         self.tasks.discard(task)
-        if task is self.task:
+        ours = task is self.task
+        if ours:
             self.task, self.mode = None, IDLE
         then(*result)
         task.deleteLater()
         self._show_bar()
+        if ours and self.mode == IDLE and self.came_from in (self.save_button, self.retry_button, self.undo_button):
+            # The button was hidden during the task, so the keyboard went to another control.
+            (self.save_button if self.save_button.isVisible() else self.show_button).setFocus()
 
     def _task_failed(self, text):
         self.ask("SnapBelt could not do this", [text])
@@ -594,6 +625,7 @@ class Window(QMainWindow):
             self.photo = index.data(SOURCE)
             self._show_stage()
             self._chain_pictures()
+            self.panel.show_where()
 
     def _show_current(self):
         if self.sources:
@@ -626,7 +658,7 @@ class Window(QMainWindow):
             return True
         name = self.document.chain.name or "New chain"
         answer = self.ask(
-            f"Save the changes to “{name}”?", ["They are lost if you do not."], ("Cancel", "Don’t Save", "Save")
+            f"Save the changes to “{name}”?", ["They are lost if you do not."], ("Cancel", "Don’t Save", "Save"), 2
         )
         return answer == 1 or (answer == 2 and self.save_chain())
 
@@ -806,7 +838,39 @@ class Window(QMainWindow):
         task = self.planner = self._background(lambda t: make_plan(chain, sources, cancel=t.cancel), done, failed)
         task.start()
 
+    def _where(self, at):
+        """Where the step at a place puts its files, in words. None while the plan is being made."""
+        step = self.document.steps(at[0])[at[1]]
+        if not step.type or not any(f.key == "folder" for f in step.type.fields):
+            return ""
+        verb = "Moves" if step.type.original == MOVE else "Saves"
+        if self.sources and not self.plan and not self.plan_problem:
+            return None
+        if self.plan:
+            place, index = Document.place(self.document.chain, at), self.sources[self.photo].index
+            folders = {i: ts[0].path.parent for (i, p), ts in self.plan.targets.items() if p == place and ts[0].path}
+            if folders:
+                here = folders.get(index) or next(iter(folders.values()))
+                more = " Other photos go to other folders." if len(set(folders.values())) > 1 else ""
+                return f"{verb} to {here}{'.' if more else ''}{more}"
+        text = str(step.full_settings()["folder"]).strip()
+        if Path(text).expanduser().is_absolute():
+            return f"{verb} to {text.replace('{{', '{').replace('}}', '}')}"
+        if verb == "Moves":
+            return f"Moves to a folder “{text}” beside each photo" if text else "Stays in its own folder"
+        whose = "the first photo" if step.type.collects else "each photo"
+        inside = f"“{text}”, in a SnapBelt folder" if text else "a SnapBelt folder"
+        return f"Saves to {inside} beside {whose}"
+
+    def _matches(self, at):
+        """How many photos the Filter at a place keeps, in words. None while the plan is being made."""
+        if self.sources and not self.plan and not self.plan_problem:
+            return None
+        found = self.plan.filtered.get(Document.place(self.document.chain, at)) if self.plan else None
+        return f"{found[0]:,} of {many(sum(found), 'photo')} match" if found else ""
+
     def _planned(self):
+        self.panel.show_where()
         self._show_columns()
         self._show_bar()
         step = self.document.step
@@ -998,8 +1062,19 @@ class Window(QMainWindow):
                         return None, before
         return after, before
 
+    def _route(self, at):
+        """The steps that a photo goes through, up to one step."""
+        chain, (branch, number) = self.document.chain, at
+        if branch is None:
+            return chain.steps[: number + 1]
+        first = [] if chain.branches[branch].from_original else chain.steps
+        return [*first, *chain.branches[branch].steps[: number + 1]]
+
     def _limit(self):
         """How detailed the large preview must be, in steps so that resizing the window does not redo it."""
+        step = self.document.step
+        if self.stage.zoom and not (step and step.type and step.type.whole):
+            return MOST_DETAIL
         edge = max(self.stage.width(), self.stage.height()) * self.stage.devicePixelRatioF()
         return max(800, min(3200, int(-(-edge // 800) * 800)))
 
@@ -1009,12 +1084,24 @@ class Window(QMainWindow):
         source, at, opened = self.sources[self.photo], self.document.at, self.opened
         step = self.document.step
         chain = up_to(deepcopy(self.document.chain), *at) if step else Chain(vector=self.document.chain.vector)
+        for number, earlier in enumerate(self._route(at) if step else ()):
+            if earlier.on and marked(earlier):
+                here = number == len(self._route(at)) - 1
+                self.stage_key = None
+                self.stage.show_message(
+                    "Fix the setting in red to see this photo" if here else f"Fix {earlier.label} to see this photo"
+                )
+                self.stage.show_words(source.title, "")
+                return
         limit = self._limit()
         key = self.stage_key = (
             "stage", *self._photo_key(source), source.index, source.count, self._chain_text(chain), at, limit
         )  # fmt: skip
         made = self.previews.get(
-            key, lambda: paint_looks(chain, source, limit, opened), Previews.STAGE, lambda: self.stage_key == key
+            key,
+            lambda: paint_looks(chain, source, limit, opened, 2 if limit == MOST_DETAIL else 0),
+            Previews.STAGE,
+            lambda: self.stage_key == key,
         )
         name = source.title
         if source.path in self.gone:
@@ -1190,7 +1277,7 @@ class Window(QMainWindow):
     def choose_data(self, problem):
         """Offer another data folder for this session."""
         use = "SnapBelt keeps its settings and Undo files there. A folder you choose here is used until you quit."
-        if self.ask("SnapBelt cannot use its data folder", [problem, use], ("Cancel", "Choose Folder")) != 1:
+        if self.ask("SnapBelt cannot use its data folder", [problem, use], ("Cancel", "Choose Folder"), 1) != 1:
             return None
         folder = QFileDialog.getExistingDirectory(self, "Choose a Data Folder")
         if not folder:
@@ -1456,21 +1543,44 @@ class Window(QMainWindow):
         for action in (self.remove_photo_action, self.clear_action):
             action.setEnabled(free and bool(self.sources))
 
+    def _clean_changed(self, clean):
+        self.setWindowModified(not clean)
+        self._show_bar()
+
+    def _show_save_chain(self):
+        """The button is there while the chain has changes that are not in a file."""
+        chain, narrow = self.document.chain, self.width() < 1100
+        shown = self.document.dirty and bool(chain.steps or chain.branches)
+        # After a save, a small window needs the room for Show Files and Undo.
+        self.save_chain_button.setVisible(shown and not (narrow and self.report))
+        self.save_chain_button.setEnabled(self.mode == IDLE)
+
+    def _set_panel(self, width):
+        """Keep the width of the chain. None is the normal width."""
+        if width is None:
+            self.memory.values.pop("panel", None)
+        else:
+            self.memory.values["panel"] = max(NARROW, min(width, max(NARROW, self.width() - 480)))
+        self._show_bar()
+
     def _show_bar(self):
         chain, plan, report, busy = self.document.chain, self.plan, self.report, self.mode != IDLE
         small = self.width() < 1100
         name = chain.name or "New chain"
-        self.name_button.setText(self.name_button.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 200))
+        self._show_save_chain()
+        wide = 110 if small and (report or not self.save_chain_button.isHidden()) else 200
+        self.name_button.setText(self.name_button.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, wide))
+        self.name_button.setToolTip(name)
         self.name_button.setAccessibleName(f"Chain: {name}")
         self.name_button.setEnabled(not busy)
-        self.add_button.setText("" if small else "Add Photos")
         self.add_button.setVisible(bool(self.sources))
         self.add_button.setEnabled(not busy)
         self.add_action.setEnabled(not busy)
         self.folder_action.setEnabled(not busy)
         self.views.setVisible(bool(self.sources))
         self.panel.setEnabled(self.mode in (IDLE, ADDING))
-        self.panel.setFixedWidth(304 if small else 344)
+        most = max(NARROW, self.width() - 480)  # the photos need room too
+        self.panel.setFixedWidth(max(NARROW, min(self.memory.panel() or (NARROW if small else 344), most)))
         self.strip.setFixedHeight(80 if small else 104)
         self.results.set_small(small)
         self.progress.setVisible(busy)
@@ -1481,7 +1591,9 @@ class Window(QMainWindow):
         self.retry_button.setVisible(not busy and bool(report and report.failed))
         self.show_button.setVisible(not busy and files)
         self.undo_button.setVisible(not busy and bool(files or (report and report.deleted)))
-        self.save_button.setVisible(not busy and not report)
+        # Not after a failure, where Retry Failed is the next step, or when the originals are somewhere else now.
+        again = bool(report and not (report.failed or report.moved or report.deleted))
+        self.save_button.setVisible(not busy and (again or not report))
         self._show_actions()
         if busy:
             self.save_action.setEnabled(False)
@@ -1496,26 +1608,40 @@ class Window(QMainWindow):
         elif not (chain.steps or chain.branches):
             first, second = many(len(self.sources), "photo"), "Add a step to start"
         elif self.plan_problem:
-            first, second = "Not ready to save", self.plan_problem
+            first, second = "Not ready to save", self._what_to_fix() or self.plan_problem
         elif not plan:
             first, second = many(len(self.sources), "photo"), "Checking…"
         else:
             first, second, number = self._plan_words(plan)
-        room = 260 if small else 420
-        self.line1.setText(first)
-        self.line2.setText(self.line2.fontMetrics().elidedText(second, Qt.TextElideMode.ElideRight, room))
-        self.line2.setToolTip(second)
         if self.undone and plan:
             number = self._plan_words(plan)[2]
-        words = f"Save {many(number, 'File')}" if number and not (plan and plan.more()) else "Save Files"
+        words = "Save Photos"
         if plan and not report and not number and (plan.moves or plan.deletes):
-            changed = len(plan.moves) + len(plan.deletes)
-            words = f"{'Delete' if not plan.moves else 'Move'} {many(changed, 'File')}"
-            number = changed
-        self.save_button.setText(words)
-        self.save_button.setEnabled(bool(number))
+            number = len(plan.moves) + len(plan.deletes)
+            words = f"{'Delete' if not plan.moves else 'Move'} {many(number, 'File')}"
+        self.save_button.setText("Save Again" if report else words)
+        room = 260 if small else 420
+        if small:
+            others = (self.name_button, self.save_chain_button, self.add_button, self.views, self.save_button,
+                      self.retry_button, self.show_button, self.undo_button)  # fmt: skip
+            used = sum(w.sizeHint().width() + 8 for w in others if not w.isHidden())
+            room = max(90, min(room, self.width() - used - 48))
+        self.line1.setText(self.line1.fontMetrics().elidedText(first, Qt.TextElideMode.ElideRight, room))
+        self.line1.setToolTip(first)
+        self.line2.setText(self.line2.fontMetrics().elidedText(second, Qt.TextElideMode.ElideRight, room))
+        self.line2.setToolTip(second)
+        self.save_button.setEnabled(bool(number or again))
         self.save_action.setText("Save Again" if report else words)
         self.save_action.setEnabled(bool(number or report))
+
+    def _what_to_fix(self):
+        """The first step with a mistake in a setting, in a few words. The step itself has the whole message."""
+        chain = self.document.chain
+        for branch in (None, *chain.branches):
+            for step in chain.steps if branch is None else branch.steps if branch.on else ():
+                if step.on and marked(step):
+                    return f"Fix {step.label}{f' in {branch.name}' if branch else ''}"
+        return ""
 
     def _plan_words(self, plan):
         replaced = len(plan.replaces)
@@ -1574,7 +1700,6 @@ class Window(QMainWindow):
 
     def _restyle(self):
         dress(QApplication.instance())
-        self._icons()
         self.panel.build()
         self.model.redraw()
 
@@ -1631,8 +1756,8 @@ def log_report(report):
         log.info(line)
     for source, _, why in report.failed[:MOST_LINES]:
         log.warning("%s failed: %s", source.path, why)
-    for source, _, why in report.skipped[:MOST_LINES]:
-        log.info("%s was skipped: %s", source.path, why)
+    for source, _, _ in report.skipped[:MOST_LINES]:
+        log.info("%s was skipped by a filter", source.path)  # the reason can have text that the user typed
 
 
 def replace_source(source):

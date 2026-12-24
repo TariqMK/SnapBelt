@@ -19,7 +19,11 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSlider,
+    QStyle,
+    QStyleOptionComboBox,
+    QStylePainter,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -39,6 +43,7 @@ CONDITIONS = (
     ("Larger than 5 MB", "filesize > 5000000"),
     ("ISO 1600 or higher", "exif.iso >= 1600"),
 )
+BESIDE = 132  # the room next to a label in the narrowest chain. A longer list goes under its label
 TAGS = ("name", "index", "count", "folder", "date", "width", "height", "exif.camera")
 
 
@@ -50,8 +55,26 @@ class Wheel:
 
 
 class Choice(Wheel, QComboBox):
+    def need(self):
+        """The width that shows the longest choice in full."""
+        self.ensurePolished()
+        return (
+            max((self.fontMetrics().horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0) + 40
+        )
+
+    def showPopup(self):
+        self.view().setMinimumWidth(self.need())
+        super().showPopup()
+
     def paintEvent(self, event):
-        super().paintEvent(event)
+        painter = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        whole, room = option.currentText, self.width() - 36
+        option.currentText = self.fontMetrics().elidedText(whole, Qt.TextElideMode.ElideRight, room)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+        painter.end()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         draw_icon(painter, "down", self.rect().adjusted(self.width() - 22, 6, -6, -6), colour("text2").name())
@@ -158,7 +181,7 @@ class Swatch(QPushButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = self.rect().adjusted(8, 7, -8, -7)
-        painter.setPen(colour("line"))
+        painter.setPen(colour("edge"))
         painter.setBrush(shade)
         painter.drawRoundedRect(box, 4, 4)
         if shade.alpha() == 0:
@@ -177,12 +200,26 @@ def to_value(text):
     return int(number) if number == int(number) and "." not in text else number
 
 
+def marked(step):
+    """Whether the form shows a mistake beside one of this step's settings."""
+    settings = step.full_settings() if step.type else {}
+    for field in step.type.fields if step.type else ():
+        try:
+            if field.used(settings):
+                field.check(settings[field.key])
+        except SnapBeltError:
+            return True
+    return False
+
+
 class Form(QWidget):
     changed = Signal(str, object)
 
-    def __init__(self, step):
+    def __init__(self, step, opened=None):
+        """opened has the kinds of step whose lesser settings show. The form changes it."""
         super().__init__()
-        self.step, self.rows = step, {}
+        self.opened = set() if opened is None else opened
+        self.step, self.rows, self.place, self.conditions = step, {}, None, None
         grid = QGridLayout(self)
         grid.setContentsMargins(12, 4, 12, 12)
         grid.setHorizontalSpacing(8)
@@ -193,7 +230,17 @@ class Form(QWidget):
             about = tone(QLabel(step.type.about), "muted")
             about.setWordWrap(True)
             grid.addWidget(about, 0, 0, 1, 2)
-        for row, field in enumerate(step.type.fields, 1):
+        more = step.type.more
+        fields = sorted(step.type.fields, key=lambda f: f.key in more)  # the lesser settings are last
+        self.more_button = None
+        settings = step.full_settings()
+        if any(f.key in more and settings[f.key] != f.default for f in fields):
+            self.opened.add(step.kind)  # so a setting that does something can be seen
+        for row, field in enumerate(fields, 1):
+            if field.key in more and not self.more_button:
+                self.more_button = tone(QPushButton(), "quiet", "kind")
+                self.more_button.clicked.connect(self._flip_more)
+                grid.addWidget(self.more_button, row * 4 - 1, 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
             label = tone(QLabel(field.label), "text2")
             label.setWordWrap(True)
             label.setFixedWidth(92)
@@ -205,9 +252,23 @@ class Form(QWidget):
             problem.setWordWrap(True)
             for widget in (label, control):
                 widget.setToolTip(field.help)
-            grid.addWidget(label, row * 2, 0)
-            grid.addWidget(control, row * 2, 1)
-            grid.addWidget(problem, row * 2 + 1, 0, 1, 2)
+            if isinstance(control, Choice) and field.kind == "choice" and control.need() > BESIDE:
+                label.setMinimumWidth(0)
+                label.setMaximumWidth(16777215)
+                grid.addWidget(label, row * 4, 0, 1, 2)
+                grid.addWidget(control, row * 4 + 1, 0, 1, 2)
+            elif field.kind == "condition":
+                self.conditions = control
+                grid.addWidget(label, row * 4, 0)
+                grid.addWidget(control.join, row * 4, 1)
+                grid.addWidget(control, row * 4 + 1, 0, 1, 2)
+            else:
+                grid.addWidget(label, row * 4, 0)
+                grid.addWidget(control, row * 4, 1)
+            grid.addWidget(problem, row * 4 + 2, 0, 1, 2)
+            if field.key == "folder":
+                self.place = self._place(field, name)
+                grid.addWidget(self.place, row * 4 + 3, 0, 1, 2)
             self.rows[field.key] = field, label, control, problem
         self.refresh()
 
@@ -216,9 +277,23 @@ class Form(QWidget):
         """The part of a control that takes the keyboard."""
         return getattr(widget, "main", widget)
 
+    def _flip_more(self):
+        self.opened ^= {self.step.kind}
+        self.refresh()
+
     def refresh(self):
         """Show the fields that count now, and what is wrong with them."""
-        settings = self.step.full_settings()
+        settings, kind = self.step.full_settings(), self.step.kind
+        if self.more_button:
+            for key in self.step.type.more:
+                try:
+                    self.rows[key][0].check(settings[key])
+                except SnapBeltError:
+                    if self.rows[key][0].used(settings):
+                        self.opened.add(kind)  # a mistake is never hidden
+            is_open = kind in self.opened
+            self.more_button.setText("Fewer Settings" if is_open else "More Settings")
+            self.more_button.setIcon(icon("up" if is_open else "down", "text2"))
         for field, label, control, problem in self.rows.values():
             used, wrong = field.used(settings), ""
             if used:
@@ -226,11 +301,56 @@ class Form(QWidget):
                     field.check(settings[field.key])
                 except SnapBeltError as error:
                     wrong = str(error)
+            used = used and (field.key not in self.step.type.more or kind in self.opened)
             label.setVisible(used)
             control.setVisible(used)
             problem.setText(wrong)
             problem.setVisible(bool(wrong))
             tone(self.control(control), "true" if wrong else "false", "wrong")
+            if field.key == "folder":
+                self.place.setVisible(used)
+
+    def _place(self, field, edit):
+        """Under the Folder field: a button that opens the system's folder dialog, and where the files go."""
+        box = QWidget()
+        column = QVBoxLayout(box)
+        column.setContentsMargins(0, 0, 0, 4)
+        column.setSpacing(6)
+        row = QHBoxLayout()
+        row.setContentsMargins(100, 0, 0, 0)  # below the field
+        self.folder_button = QPushButton("Choose Folder…")
+
+        def choose():
+            now = Path(edit.text()).expanduser()
+            start = str(now) if now.is_absolute() else ""
+            path = QFileDialog.getExistingDirectory(self, "Choose Folder", start)
+            if path:
+                path = str(Path(path)).replace("{", "{{").replace("}", "}}")  # not a {tag}
+                edit.setText(path)
+                self._set(field, path)
+
+        self.folder_button.clicked.connect(choose)
+        row.addWidget(self.folder_button)
+        row.addStretch()
+        column.addLayout(row)
+        self.place_words = tone(QLabel(), "muted")
+        self.place_words.setTextFormat(Qt.TextFormat.PlainText)
+        self.place_words.setWordWrap(True)
+        column.addWidget(self.place_words)
+        return box
+
+    def show_matches(self, words):
+        """Say how many photos a Filter keeps. With None the words stay, because they are being counted."""
+        if self.conditions and words is not None:
+            self.conditions.count.setText(words)
+
+    def show_where(self, words):
+        """Say where the files go. With None the words stay, because the new place is still being worked out."""
+        if self.place and words is not None:
+            # An invisible space after each separator lets a long path go on to the next line.
+            self.place_words.setText(words.replace("\\", "\\\u200b").replace("/", "/\u200b"))
+            self.place_words.setAccessibleName(words)
+            self.place_words.setToolTip(words)
 
     def _set(self, field, value):
         self.changed.emit(field.key, value)
@@ -291,7 +411,13 @@ class Form(QWidget):
             return self._with_slider(field, edit)
         if field.kind == "file":
             return self._with_button(field, edit)
-        if field.kind in ("text", "condition"):
+        if field.kind == "condition":
+            from .conditions import Conditions  # it uses this module too
+
+            rows = Conditions(edit, self._with_menu(field, edit))
+            rows.changed.connect(lambda text: self._set(field, text))
+            return rows
+        if field.kind == "text":
             return self._with_menu(field, edit)
         return edit
 

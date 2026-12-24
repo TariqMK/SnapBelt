@@ -90,7 +90,7 @@ class Chain:
             if place != "Main steps" and not has_output:
                 found.append(f"{place} has no Save step, so its result would be lost.")
         if not outputs and not found:
-            found.append("The chain has no Save step, so nothing would be saved. Add one at the end.")
+            found.append("Add a Save step, or nothing is saved.")
         return found
 
     def follow(self, first, act, on_skip, on_error):

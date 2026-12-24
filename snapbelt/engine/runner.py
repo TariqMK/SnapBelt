@@ -81,6 +81,7 @@ class Plan:
     out: Path | None
     targets: dict = field(default_factory=dict)  # (source index, step place) -> list of Target
     skipped: list = field(default_factory=list)  # (source, branch, why)
+    filtered: dict = field(default_factory=dict)  # place of a Filter -> [photos that match, photos that do not]
     failed: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     blocked: dict = field(default_factory=dict)  # (source index, step place) -> why it cannot be done
@@ -277,7 +278,13 @@ def make_plan(chain, sources, out=None, seed="", on_progress=None, cancel=None, 
         def act(step, place, shape):
             values = _values(step, source, shape, place, seed)
             try:
-                shape = step.type.expect(shape, values)
+                try:
+                    shape = step.type.expect(shape, values)
+                except SkipImage:
+                    plan.filtered.setdefault(place, [0, 0])[1] += 1
+                    raise
+                if step.kind == "filter":
+                    plan.filtered.setdefault(place, [0, 0])[0] += 1
                 if not step.type.output:
                     return shape
                 # An original is moved only when all went well, so a retry always has that still to do.

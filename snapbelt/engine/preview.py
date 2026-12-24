@@ -122,8 +122,14 @@ def look_together(chain, place, members, limit, opened=open_picture, tick=lambda
     return pixels, words
 
 
-def look(chain, source, limit, opened=open_picture, seed=""):
-    """Follow the chain with a copy whose long edge has about `limit` pixels wherever the image has that many."""
+BLANK = np.zeros((1, 1, 3), np.uint8)
+
+
+def look(chain, source, limit, opened=open_picture, seed="", last=0):
+    """Follow the chain with a copy whose long edge has about `limit` pixels wherever the image has that many.
+
+    last: keep the pixels of only this many steps, because large copies of every step need too much memory.
+    """
     source.header  # noqa: B018 - read once here, for the copy and the original
     source, shapes = source.again(), {}
     source.vector = chain.vector
@@ -200,8 +206,13 @@ def look(chain, source, limit, opened=open_picture, seed=""):
         looks.after[place] = Look(
             picture.pixels, picture.profile, new, frame, about, picture.mask if step.type.selects else None, sketch
         )
+        order.append(place)
+        if last and len(order) > last:
+            old = order[-last - 1]
+            looks.after[old] = replace(looks.after[old], pixels=BLANK, mask=None, sketch=None)
         return picture, new, scale, about
 
+    order = []
     chain.follow(
         (picture, whole, picture.width / whole.width, False),
         act,

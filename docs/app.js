@@ -81,10 +81,10 @@ function drawResults() {
 
 function drawBar() {
   const [first, second, button] = {
-    ready: ["8 photos, 16 new files", "Originals stay as they are", "Save 16 Files"],
+    ready: ["8 photos, 16 new files", "Originals stay as they are", "Save Photos"],
     saving: [`Saved ${app.done} of 8 photos`, `${PHOTOS[Math.min(app.done, 7)].name}.jpg`, "Cancel"],
-    saved: ["16 files saved", "No problems", "Undo"],
-    undone: ["Undone", "16 files moved to the Trash", "Save 16 Files"],
+    saved: ["16 files saved", "No problems", "Undo Save"],
+    undone: ["Undone", "16 files moved to the Trash", "Save Photos"],
   }[app.run];
   $("line1").textContent = first;
   $("line2").textContent = second;
@@ -211,10 +211,10 @@ function setUndo(state) {
   const changed = replaced(state) !== replaced(undoState);
   undoState = state;
   const [first, second, button] = {
-    ready: ["8 files replaced", "You will be asked first", "Save 8 Files"],
-    ask: ["8 files replaced", "You will be asked first", "Save 8 Files"],
-    saved: ["8 files saved", "No problems", "Undo"],
-    undone: ["Undone", "8 originals put back", "Save 8 Files"],
+    ready: ["8 files replaced", "You will be asked first", "Save Photos"],
+    ask: ["8 files replaced", "You will be asked first", "Save Photos"],
+    saved: ["8 files saved", "No problems", "Undo Save"],
+    undone: ["Undone", "8 originals put back", "Save Photos"],
   }[state];
   $("u1").textContent = first;
   $("u2").textContent = second;

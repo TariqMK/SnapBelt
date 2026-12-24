@@ -142,6 +142,7 @@ class ImageMark(StepType):
 
 class TextMark(StepType):
     kind, label, group = "text-watermark", "Text watermark", "Decorate"
+    more = ("bold", "italic", "outline", "outline_colour", "shadow", "margin", "gap", "angle")
     fields = (
         Field("text", "Text", "lines", "© {date:yyyy}"),
         Field("font", "Font", "font", "", help="The built-in font looks the same on every computer."),

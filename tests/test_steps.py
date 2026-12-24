@@ -131,5 +131,5 @@ def test_problems_are_found_before_a_run():
     bad = chain(("resize", {"width": "", "height": ""}), ("crop", {"mode": "circle"}), ("rotate", {"angle": "abc"}))
     bad.steps += [Step("future-step"), Step("resize", {"speed": 1}), Step("filter", {"condition": "width >"})]
     text = "\n".join(bad.problems())
-    for part in ("Set a width", "circle", "abc", "future-step", "speed", "width >"):
+    for part in ("Set a width", "circle", "Angle: Type a number", "future-step", "speed", "width >"):
         assert part in text

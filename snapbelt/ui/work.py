@@ -119,7 +119,7 @@ class Previews(QObject):
     finished = Signal(object, object)
     STAGE, CHAIN, LIST = 3, 2, 1  # which jobs go first
 
-    def __init__(self, parent=None, limit=300_000_000):
+    def __init__(self, parent=None, limit=600_000_000):
         super().__init__(parent)
         self.kept, self.waiting, self.limit, self.size = OrderedDict(), set(), limit, 0
         self.pool = QThreadPool(self)

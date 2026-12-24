@@ -10,17 +10,23 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStylePainter,
     QToolButton,
     QVBoxLayout,
+    QWidget,
 )
 
-from .form import Form
-from .theme import colour, draw_icon, icon, tone
+from .form import Form, marked
+from .theme import colour, draw_icon, icon, step_icon, tone
 
 MIME = "application/x-snapbelt-step"
+FIX = "Needs a fix"
 
 
 SELECTION = {"limits": "In the selection: ", "clears": "Ends the selection. "}
@@ -70,9 +76,12 @@ def draw_thumb(painter, image, box, radius=4):
 class Head(QAbstractButton):
     """The clickable part of a step: picture, name and settings in a few words."""
 
-    def __init__(self, title, detail, at=None, dim=False, problem=""):
+    remove = Signal()
+
+    def __init__(self, title, detail, at=None, dim=False, problem="", sign="size"):
         super().__init__()
         self.title, self.detail, self.at, self.dim, self.problem = title, detail, at, dim, problem
+        self.sign = sign  # the icon that stands in for the picture
         self.image, self.pressed_at, self.room, self.selection = None, None, 0, ""
         self.setFixedHeight(64 if at else 52)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -118,6 +127,9 @@ class Head(QAbstractButton):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(colour("raise"))
                 painter.drawRoundedRect(box, 4, 4)
+                middle = QRect(0, 0, 20, 20)
+                middle.moveCenter(box.center())
+                draw_icon(painter, self.sign, middle, colour("text2").name())
             painter.setOpacity(1)
             left = 92
         wide = self.width() - left - 8 - self.room
@@ -134,6 +146,12 @@ class Head(QAbstractButton):
             painter.setPen(colour(name))
             text = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, wide)
             painter.drawText(QRect(left, y, wide, 18), Qt.AlignmentFlag.AlignVCenter, text)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not event.modifiers():
+            self.remove.emit()
+        else:
+            super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         self.pressed_at = event.position().toPoint()
@@ -163,6 +181,29 @@ def small_button(name, words, work):
     return button
 
 
+class MenuButton(QPushButton):
+    """A button that opens a menu, with an arrow after its words.
+
+    Do not use a right-to-left layout for the arrow: the menu then opens to the left and is mirrored.
+    """
+
+    def __init__(self, text="", shade="text"):
+        super().__init__(text)
+        self.shade = shade
+        self.setProperty("arrow", "true")
+
+    def paintEvent(self, event):
+        # The words are drawn here too, because Qt ignores the left padding of a button that has a menu.
+        painter, option = QStylePainter(self), QStyleOptionButton()
+        self.initStyleOption(option)
+        words, option.text = option.text, ""
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        shade = colour(self.shade if self.isEnabled() else "muted")
+        painter.setPen(shade)
+        painter.drawText(self.rect().adjusted(13, 0, -32, 0), Qt.AlignmentFlag.AlignVCenter, words)
+        draw_icon(painter, "down", QRect(self.width() - 26, (self.height() - 16) // 2, 16, 16), shade.name())
+
+
 class ChainPanel(QScrollArea):
     step_menu = Signal(QPoint)
     branch_menu = Signal(int, QPoint)
@@ -170,15 +211,19 @@ class ChainPanel(QScrollArea):
     add_branch = Signal()
     ready_made = Signal(str)
     open_chain = Signal()
+    clear = Signal()
     drawn = Signal()  # new rows need their pictures
 
-    def __init__(self, document, ready_made):
+    def __init__(self, document, ready_made, where=lambda at: None, matches=lambda at: None):
         super().__init__()
         self.setObjectName("chain")
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setAcceptDrops(True)
         self.document, self.templates = document, ready_made
+        self.opened = set()  # kinds of step whose lesser settings show, until the app closes
+        self.matches = matches  # the same, for how many photos a Filter keeps
+        self.where = where  # says where the step at a place puts its files. None if that is not known yet
         self.heads, self.lanes, self.form, self.counts, self.words = {}, {}, None, {}, {}
         self.line = QFrame(self.viewport())
         self.line.setObjectName("dropLine")
@@ -193,7 +238,7 @@ class ChainPanel(QScrollArea):
             return
         head, step = self.heads.get(self.document.at), self.document.step
         if head and step:
-            head.detail, head.problem = self._words(step)
+            head.detail, head.problem = self._words(step, True)
             head.describe()
         self._show_selections()
 
@@ -206,11 +251,13 @@ class ChainPanel(QScrollArea):
                 head.describe()
 
     @staticmethod
-    def _words(step):
+    def _words(step, is_open=False):
         problems = step.problems()
         detail = "" if problems or not step.type else step.type.summary(step.full_settings())
         if not step.on:
             return "Switched off", ""
+        if problems and is_open and marked(step):
+            return step.note or detail, FIX  # the form below has the whole message
         return step.note or detail, problems[0] if problems else ""
 
     def build(self):
@@ -240,10 +287,19 @@ class ChainPanel(QScrollArea):
         buttons.addWidget(self.add_button)
         if chain.steps or chain.branches:
             buttons.addWidget(self._quiet("Add Branch", self.add_branch.emit, "plus"))
+            self.clear_button = self._quiet("Clear Chain", self.clear.emit, "bin")
+            self.clear_button.setToolTip("Remove every step and start again. A saved chain file is kept.")
+            below = self.clear_button
         else:
             buttons.addWidget(self._quiet("Open Chain", self.open_chain.emit))
+            below = self._ready_button()
         buttons.addStretch()
         box.addLayout(buttons)
+        second = QHBoxLayout()  # its own row, because three buttons are too wide for a small window
+        second.addWidget(below)
+        second.addStretch()
+        box.addSpacing(4)
+        box.addLayout(second)
         box.addStretch()
         old = self.takeWidget()
         self.setWidget(inside)
@@ -259,6 +315,9 @@ class ChainPanel(QScrollArea):
             if focus:
                 head.setFocus()
             self.ensureWidgetVisible(head.parentWidget() if self.form else head, 0, 24)
+            top = head.mapTo(inside, QPoint(0, 0)).y() - 8
+            if self.verticalScrollBar().value() > top:  # the step is taller than the panel
+                self.verticalScrollBar().setValue(top)
         self.show_counts(self.words)
         self.line.raise_()
         self.drawn.emit()
@@ -272,24 +331,30 @@ class ChainPanel(QScrollArea):
 
     def _start(self, box):
         """What an empty chain offers."""
-        words = tone(QLabel("Start with a ready-made chain, or add your own steps"), "text2")
+        words = tone(QLabel("Add steps to change your photos. They run from top to bottom."), "text2")
         words.setWordWrap(True)
         for widget in (tone(QLabel("Chain"), "head"), words):
             widget.setContentsMargins(8, 4, 8, 4)
             box.addWidget(widget)
-        for name, (detail, _) in self.templates.items():
-            head = Head(name, detail)
-            head.clicked.connect(lambda _=False, name=name: self.ready_made.emit(name))
-            box.addWidget(head)
         box.addSpacing(8)
+
+    def _ready_button(self):
+        """The ready-made chains are in a menu. A list of them looks like steps that are already in the chain."""
+        self.ready_button = tone(MenuButton("Ready-Made Chains", "text2"), "quiet", "kind")
+        menu = QMenu(self.ready_button)
+        for name, (detail, _) in self.templates.items():
+            menu.addAction(f"{name}: {detail[0].lower()}{detail[1:]}", lambda name=name: self.ready_made.emit(name))
+        self.ready_button.setMenu(menu)
+        return self.ready_button
 
     def _row(self, at):
         step = self.document.steps(at[0])[at[1]]
-        detail, problem = self._words(step)
-        head = Head(step.label, detail, at, not step.on, problem)
+        detail, problem = self._words(step, at == self.document.at)
+        head = Head(step.label, detail, at, not step.on, problem, step_icon(step))
         head.clicked.connect(lambda: self.document.select(at))
         head.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         head.customContextMenuRequested.connect(lambda point: self._menu(at, point))
+        head.remove.connect(lambda: self._remove(at))
         self.heads[at] = head
         self.lanes[at[0]].append(head)
         if at != self.document.at:
@@ -300,22 +365,34 @@ class ChainPanel(QScrollArea):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         box.addWidget(head)
-        head.room = 36
+        head.room = 64
         dots = small_button("dots", f"More for {step.label}", lambda: None)
         dots.setParent(head)
         dots.clicked.connect(lambda: self.step_menu.emit(dots.mapToGlobal(QPoint(0, 30))))
         head.dots = dots
+        head.bin = small_button("bin", f"Remove {step.label}", lambda: self._remove(at))
+        head.bin.setParent(head)
         head.installEventFilter(self)
         if step.type:
-            self.form = Form(step)
+            self.form = Form(step, self.opened)
             self.form.changed.connect(self._set)
+            self.show_where()
             box.addWidget(self.form)
         return frame
+
+    def show_where(self):
+        if self.form:
+            self.form.show_where(self.where(self.document.at))
+            self.form.show_matches(self.matches(self.document.at))
 
     def _set(self, key, value):
         self.document.set(key, value)
         if self.form:
             self.form.step = self.document.step
+
+    def _remove(self, at):
+        self.document.select(at)
+        self.document.remove()
 
     def _menu(self, at, point):
         where = self.heads[at].mapToGlobal(point)
@@ -356,6 +433,7 @@ class ChainPanel(QScrollArea):
     def eventFilter(self, head, event):
         if event.type() == QEvent.Type.Resize and hasattr(head, "dots"):
             head.dots.move(head.width() - 36, 8)
+            head.bin.move(head.width() - 64, 8)
         return super().eventFilter(head, event)
 
     def show_counts(self, counts):
@@ -419,6 +497,53 @@ class ChainPanel(QScrollArea):
             origin = None if branch == "None" else int(branch), int(number)
             event.acceptProposedAction()
             self.document.move(origin, slot[2])
+
+
+class Grip(QWidget):
+    """The edge of the chain. Drag it, or use the arrow keys, to make the chain wider. Double-click for the normal width."""
+
+    moved = Signal(int)  # the new width
+    reset = Signal()
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel, self.start = panel, None
+        self.setFixedWidth(6)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("Width of the chain")
+        self.setToolTip("Drag to change the width. Double-click for the normal width.")
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), colour("panel"))
+        painter.fillRect(0, self.panel.height(), self.width(), 1, colour("line"))  # joins the line below the chain
+        strong = self.hasFocus() or self.start is not None
+        wide = 2 if strong else 1
+        painter.fillRect(self.width() - wide, 0, wide, self.height(), colour("accent" if strong else "line"))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.start = event.globalPosition().x() - self.panel.width()
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.start is not None:
+            self.moved.emit(round(event.globalPosition().x() - self.start))
+
+    def mouseReleaseEvent(self, event):
+        self.start = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        self.reset.emit()
+
+    def keyPressEvent(self, event):
+        by = {Qt.Key.Key_Left: -16, Qt.Key.Key_Right: 16}.get(event.key())
+        if by:
+            self.moved.emit(self.panel.width() + by)
+        else:
+            super().keyPressEvent(event)
 
 
 def draw_problem(painter, box, text, name="bad"):

@@ -7,15 +7,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from conftest import chain, make_jpeg
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QDropEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import QDropEvent, QFont, QFontMetrics
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from snapbelt.engine.chain import Chain, Step
+from snapbelt.engine.files import find_images
+from snapbelt.engine.preview import look
+from snapbelt.ui import picker as picker_module
 from snapbelt.ui import window as module
-from snapbelt.ui.chain_panel import MIME
+from snapbelt.ui.chain_panel import MIME, Head
 from snapbelt.ui.document import Document
+from snapbelt.ui.form import Choice, FontChoice
 from snapbelt.ui.photos import CELL
 from snapbelt.ui.window import IDLE, Window
 
@@ -33,7 +37,7 @@ def window(qt, data):
     w = Window(data)
     w.asked, w.answers = [], []
 
-    def ask(title, texts, buttons=("OK",)):
+    def ask(title, texts, buttons=("OK",), default=0):
         w.asked.append((title, " ".join(texts)))
         return w.answers.pop(0) if w.answers else 0
 
@@ -80,12 +84,16 @@ def both(**save):
 
 def test_save_and_undo(window, photos, trash):
     load(window, photos, both(name="{name}-o"))
-    assert window.save_button.text() == "Save 4 Files" and "Originals stay" in window.line2.text()
+    assert (
+        window.save_button.text() == "Save Photos"
+        and "4 new files" in window.line1.text()
+        and "Originals stay" in window.line2.text()
+    )
     window.save_files()
     settle(window)
     saved = photos / "SnapBelt"
     assert len(list(saved.iterdir())) == 4 and window.line1.text() == "4 files saved" and not window.asked
-    assert window.undo_button.isVisible() and not window.save_button.isVisible()
+    assert window.undo_button.text() == "Undo Save" and window.save_button.text() == "Save Again"
     assert "saved" in window.model.index(0, 1).data(CELL).detail
     window.undo_save()
     settle(window)
@@ -253,6 +261,435 @@ def test_a_changed_chain_is_not_lost(window, tmp_path, monkeypatch):
     assert event.isAccepted()
 
 
+def test_the_start_offers_ready_made_chains_in_a_menu_only(window):
+    assert not window.panel.heads and not window.panel.findChildren(Head)
+    window.panel.ready_button.menu().actions()[1].trigger()
+    assert window.document.chain.name == "Remove personal details" and len(window.panel.heads) == 2
+
+
+def test_the_chain_fits_its_panel_in_a_small_window(window):
+    window.resize(window.minimumSize())
+    for name in (None, *module.READY_MADE):
+        if name:
+            window.use_ready_made(name)
+        QApplication.processEvents()
+        assert window.panel.widget().width() <= window.panel.viewport().width()
+
+
+def test_steps_can_be_removed_with_the_button_and_the_delete_key(window):
+    window.use_ready_made("Remove personal details")
+    QTest.mouseClick(window.panel.heads[None, 0].bin, Qt.MouseButton.LeftButton)
+    assert [s.kind for s in window.document.chain.steps] == ["save"]
+    QTest.keyClick(window.panel.heads[None, 0], Qt.Key.Key_Delete)
+    assert not window.document.chain.steps and window.name_button.text() == "New chain"
+    window.document.stack.undo()
+    window.document.stack.undo()
+    assert len(window.document.chain.steps) == 2 and window.document.chain.name == "Remove personal details"
+
+
+def test_delete_in_a_setting_does_not_remove_the_step(window):
+    window.document.open(both(name="x"))
+    edit = window.panel.form.control(window.panel.form.rows["width"][2])
+    edit.selectAll()
+    QTest.keyClick(edit, Qt.Key.Key_Delete)
+    QTest.keyClick(edit, Qt.Key.Key_Backspace)  # the field is empty now
+    assert [s.kind for s in window.document.chain.steps] == ["resize"]
+
+
+def test_clear_empties_the_chain_and_asks_only_after_a_change(window):
+    window.use_ready_made("Web photos")
+    window.panel.clear_button.click()
+    assert not window.document.chain.steps and not window.asked and window.name_button.text() == "New chain"
+    window.use_ready_made("Web photos")
+    window.document.set("width", "50")
+    window.panel.clear_button.click()
+    assert window.document.chain.steps and "Save the changes" in window.asked[0][0]
+
+
+def test_a_saved_chain_keeps_its_name_after_undo(qt, tmp_path):
+    d = Document()
+    d.open(both(name="x"))
+    d.add("rotate")
+    d.save(tmp_path / "Mine.snapbelt")
+    d.stack.undo()
+    assert d.chain.name == "Mine"
+
+
+def test_save_chain_shows_only_while_there_is_something_to_save(window, tmp_path, monkeypatch):
+    button = window.save_chain_button
+    assert button.isHidden()
+    window.document.add("resize")
+    assert not button.isHidden()
+    path = tmp_path / "Mine.snapbelt"
+    monkeypatch.setattr(module.QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    button.click()
+    assert button.isHidden() and len(Chain.load(path).steps) == 2 and window.name_button.text() == "Mine"
+    window.document.set("width", "50")
+    assert not button.isHidden()
+    window.document.stack.undo()
+    assert button.isHidden()
+
+
+def test_the_bar_fits_a_small_window_with_every_button(window, photos):
+    load(window, photos, chain(("resize", {"width": "60"}), ("save", {})))
+    window.document.chain.name = "A chain with quite a long name"
+    window.resize(900, 620)
+    window.document.set("width", "50")
+    settle(window)
+    assert not window.save_chain_button.isHidden() and window.bar.minimumSizeHint().width() <= 900
+    window.save_files()
+    settle(window)
+    assert window.bar.minimumSizeHint().width() <= 900 and window.width() == 900
+
+
+def test_the_first_step_brings_a_save_step(qt):
+    d = Document()
+    d.open(Chain())
+    d.add("resize")
+    assert [s.kind for s in d.chain.steps] == ["resize", "save"] and d.at == (None, 0) and not d.chain.problems()
+    d.add("rotate")
+    assert [s.kind for s in d.chain.steps] == ["resize", "rotate", "save"]
+    d.stack.undo()
+    d.stack.undo()
+    assert not d.chain.steps
+    d.add("make-pdf")  # it saves a file itself
+    assert [s.kind for s in d.chain.steps] == ["make-pdf"]
+
+
+def test_the_folder_button_and_the_words_below_it(window, photos, tmp_path, monkeypatch):
+    window.document.open(chain(("save", {})))
+    form = window.panel.form
+    assert form.place_words.accessibleName() == "Saves to a SnapBelt folder beside each photo"
+    load(window, photos, chain(("save", {})))
+    form = window.panel.form
+    assert form.place_words.accessibleName() == f"Saves to {photos / 'SnapBelt'}"
+    chosen = tmp_path / "My {best} photos"
+    chosen.mkdir()
+    monkeypatch.setattr(module.QFileDialog, "getExistingDirectory", lambda *a: str(chosen))
+    form.folder_button.click()
+    settle(window)
+    assert window.panel.form.place_words.accessibleName() == f"Saves to {chosen}"
+    window.save_files()
+    settle(window)
+    assert len(list(chosen.iterdir())) == 2 and not (photos / "SnapBelt").exists()
+    window.panel._set("to", "original")
+    window.panel.form.refresh()
+    assert window.panel.form.place.isHidden()
+
+
+def test_the_chain_can_be_made_wider_and_stays_so(window, data):
+    normal = window.panel.width()
+    window.grip.moved.emit(400)
+    assert window.panel.width() == 400
+    window.grip.moved.emit(50)
+    assert window.panel.width() == module.NARROW
+    QTest.keyClick(window.grip, Qt.Key.Key_Right)
+    window.memory.save()
+    again = Window(data)
+    assert again.panel.width() == window.panel.width() == module.NARROW + 16
+    again.previews.close()
+    again.deleteLater()
+    window.grip.reset.emit()
+    assert window.panel.width() == normal
+
+
+def test_lists_of_choices_are_not_cut_off(window):
+    from snapbelt.steps import STEPS
+
+    window.resize(window.minimumSize())
+    too_long = {"change-selection"}  # ends in "…" in the narrowest chain, and is whole in the open list
+    for kind in STEPS:
+        window.document.open(Chain("", [Step(kind)]))
+        QApplication.processEvents()
+        assert window.panel.widget().width() <= window.panel.viewport().width(), kind
+        for box in window.panel.form.findChildren(Choice):
+            if box.isVisible() and not isinstance(box, FontChoice) and kind not in too_long:
+                assert box.width() >= box.need() - 4, (kind, box.accessibleName())
+
+
+def test_every_step_has_an_icon_that_draws(window):
+    from snapbelt.steps import STEPS
+    from snapbelt.ui.theme import ICONS, icon, step_icon
+
+    for kind in STEPS:
+        assert step_icon(Step(kind)) in ICONS
+    assert step_icon(Step("from-the-future")) == "warn"
+    for name in ICONS:
+        picture = icon(name).pixmap(64, 64).toImage()
+        assert any(picture.pixelColor(x, y).alpha() for x in range(64) for y in range(64)), name
+
+
+def test_a_typing_mistake_is_explained_once(window, photos):
+    load(window, photos, both(name="{name}-o"))
+    edit = window.panel.form.control(window.panel.form.rows["width"][2])
+    edit.selectAll()
+    QTest.keyClicks(edit, "oops")
+    settle(window)
+    assert window.panel.form.rows["width"][3].text() == "Type a size, such as 800 px or 50 %."
+    assert window.panel.heads[None, 0].words == "Needs a fix"
+    assert window.stage.message == "Fix the setting in red to see this photo" and window.line2.text() == "Fix Resize"
+    window.document.select((0, 0))
+    settle(window)
+    assert window.stage.message == "Fix Resize to see this photo"
+    assert "Type a size" in window.panel.heads[None, 0].words  # this step is closed, so it says it itself
+
+
+def test_save_again_makes_the_files_again(window, photos):
+    load(window, photos, chain(("resize", {"width": "60"}), ("save", {})))
+    window.save_button.setFocus()
+    window.save_button.click()
+    settle(window)
+    assert window.save_button.isVisible() and window.save_button.isEnabled()
+    assert window.focusWidget() is window.save_button
+    window.save_button.click()
+    settle(window)
+    assert len(list((photos / "SnapBelt").iterdir())) == 4 and window.save_button.text() == "Save Again"
+
+
+def test_enter_presses_the_blue_button(window):
+    del window.ask  # the real one
+    seen = []
+
+    def look():
+        dialog = QApplication.activeModalWidget()
+        blue = [b.text() for b in dialog.findChildren(QPushButton) if b.property("kind") == "main"]
+        seen.append((blue, [b.text() for b in dialog.findChildren(QPushButton) if b.isDefault()]))
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
+
+    window.document.add("resize")
+    for work, name in (
+        (window._may_leave, "Save"),
+        (window.show_about, "Close"),
+        (lambda: window.ask("Replace 2 originals?", [], ("Cancel", "Replace")), "Cancel"),
+    ):
+        window.save_chain = lambda: True
+        QTimer.singleShot(50, look)
+        work()
+        assert seen[-1] == ([name], [name])
+
+
+def test_zoom(window, photos):
+    make_jpeg(photos / "big.jpg", (3000, 2000))
+    window.document.open(chain(("brightness", {"brightness": 20}), ("save", {})))
+    window.add_paths([photos])
+    settle(window)
+    stage = window.stage
+    assert stage.zoom is None and stage.fit_button.isChecked() and stage.after.width() < 3000
+    point = QPointF(120, 90)
+
+    def under():
+        box = stage._fit(stage.size_now)
+        return (point.x() - box.x()) / box.width(), (point.y() - box.y()) / box.height()
+
+    stage.set_zoom(1)
+    settle(window)
+    assert stage.full_button.isChecked() and stage.after.width() == stage.before.width() == 3000
+    was = under()
+    stage.zoom_by(2, point)
+    assert stage.zoom == 2 and under() == pytest.approx(was) and stage.full_button.text() == "200 %"
+    stage.pan(100000, 100000)
+    box = stage._fit(stage.size_now)
+    assert (box.x(), box.y()) == pytest.approx((0, 0))  # it stops at the corner of the photo
+    stage.grab()
+    split = stage.split
+    QTest.mousePress(stage, Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
+    QTest.mouseMove(stage, QPoint(40, 50))
+    QTest.mouseRelease(stage, Qt.MouseButton.LeftButton, pos=QPoint(40, 50))
+    assert stage._fit(stage.size_now).x() == pytest.approx(-20) and stage.split == split
+    stage.zoom_by(0.001)
+    assert stage.zoom is None and stage.fit_button.isChecked()
+
+
+def test_a_zoomed_preview_keeps_few_large_pictures(photos):
+    make_jpeg(photos / "a.jpg", (600, 400))
+    steps = [("brightness", {"brightness": n}) for n in (5, 10, 15, 20)]
+    source = find_images([photos])[0]
+    whole, lean = look(chain(*steps), source, 600), look(chain(*steps), source, 600, last=2)
+    assert [v.pixels.shape[1] for v in lean.after.values()] == [1, 1, 600, 600]
+    assert (lean.after["/3"].pixels == whole.after["/3"].pixels).all()
+
+
+def test_menus_open_below_their_button_and_are_not_mirrored(window):
+    window.move(0, 0)
+    for button in (window.name_button, window.panel.ready_button):
+        seen = []
+
+        def look(button=button, seen=seen):
+            menu = button.menu()
+            seen.append((menu.x(), menu.layoutDirection()))
+            menu.close()
+
+        QTimer.singleShot(50, look)
+        button.click()
+        until(lambda seen=seen: seen)
+        assert seen == [(button.mapToGlobal(QPoint(0, 0)).x(), Qt.LayoutDirection.LeftToRight)]
+    actions = [a for a in window.name_button.menu().actions() if not a.isSeparator()]
+    assert len(actions) == 6 and all(a.shortcut().isEmpty() for a in actions)
+    window.document.open(both(name="x"))
+    actions[0].trigger()
+    assert not window.document.chain.steps
+
+
+def test_the_picker_lists_every_step_in_a_category(window):
+    from snapbelt.steps import STEPS
+
+    assert set(picker_module.ABOUT) == set(STEPS)
+    window.pick_step()
+    picker = window.picker
+    assert [b.kind for b in picker.buttons] == list(picker_module.COMMON) and picker.categories["Common"].isChecked()
+    found = []
+    for name, button in picker.categories.items():
+        button.click()
+        assert picker.categories[name].isChecked() and picker.buttons
+        found += [b.kind for b in picker.buttons] if name != "Common" else []
+        QApplication.processEvents()
+        for row in picker.buttons:
+            font = QFont(row.font())
+            font.setPixelSize(12)
+            assert QFontMetrics(font).horizontalAdvance(row.about) <= row.width() - 48, row.about
+    assert sorted(found) == sorted(STEPS)
+    picker.search.setText("hide")
+    assert [b.kind for b in picker.buttons] == ["mosaic"] and not picker.categories["Common"].isChecked()
+    picker.categories["Common"].click()
+    assert picker.search.text() == "" and len(picker.buttons) == len(picker_module.COMMON)
+    picker.search.setFocus()
+    QTest.keyClick(picker, Qt.Key.Key_Down)
+    QTest.keyClick(picker, Qt.Key.Key_Down)
+    QTest.keyClick(picker.buttons[1], Qt.Key.Key_Return)
+    assert window.document.chain.steps[0].kind == picker_module.COMMON[1]
+
+
+def test_a_filter_is_set_with_lists(window, photos):
+    make_jpeg(photos / "wide.jpg", (300, 100))
+    load(window, photos, chain(("filter", {"condition": "width >= 200"}), ("save", {})))
+    lists = window.panel.form.conditions
+    assert lists.rows == [("width", "at least", "200 px")] and lists.count.text() == "1 of 3 photos match"
+    window.photo = 0
+    window._show_stage()
+    settle(window)
+    assert window.stage.message == "This photo stops here. Width is 120 px, not at least 200 px"
+    lists.values[0].selectAll()
+    QTest.keyClicks(lists.values[0], "100")
+    settle(window)
+    assert window.document.step.settings["condition"] == "width >= 100" and lists.count.text() == "3 of 3 photos match"
+    lists.values[0].selectAll()
+    QTest.keyClicks(lists.values[0], "wide")
+    settle(window)
+    assert lists.values[0].property("wrong") == "true" and lists.count.text() == ""
+    assert window.panel.form.rows["condition"][3].text() == "Width: type a number, such as 2400 px."
+    lists.values[0].selectAll()
+    QTest.keyClicks(lists.values[0], "250")
+    lists.add_button.click()
+    lists._detail(1, "shape")
+    lists._join("or")
+    settle(window)
+    assert window.document.step.settings["condition"] == "width >= 250 or width > height"
+    assert (
+        lists.count.text() == "3 of 3 photos match" and window.panel.widget().width() <= window.panel.viewport().width()
+    )
+    lists._remove(0)
+    window.document.stack.undo()
+    settle(window)
+    assert window.panel.form.conditions.rows
+
+
+def test_a_filter_that_lists_cannot_show_stays_typed(window):
+    text = "width * height > 1000000 and not has(exif.iso)"
+    window.document.open(chain(("filter", {"condition": text}), ("save", {})))
+    lists = window.panel.form.conditions
+    assert lists.typing and lists.main.text() == text and not lists.switch.isEnabled()
+    window.activateWindow()
+    lists.main.setFocus()
+    until(lists.main.hasFocus)
+    lists.main.selectAll()
+    QTest.keyClicks(lists.main, "height > 50")
+    assert lists.main.text() == "height > 50"
+    assert lists.switch.isEnabled()
+    lists.switch.click()
+    assert lists.rows == [("height", "more than", "50 px")]
+    lists.switch.click()
+    assert lists.typing and lists.main.text() == "height > 50"
+
+
+def test_the_add_menu_has_photos_and_folder(window, photos, monkeypatch):
+    load(window, photos, chain(("save", {})))
+    chosen = []
+    monkeypatch.setattr(window, "add_photos", lambda: chosen.append("photos"))
+    monkeypatch.setattr(window, "add_folder", lambda: chosen.append("folder"))
+    for width in (900, 1280):
+        window.resize(width, 620)
+        assert not window.add_button.isHidden() and window.add_button.text() == "Add"
+    actions = window.add_button.menu().actions()
+    assert [a.text() for a in actions] == ["Photos…", "Folder…"]
+    for action in actions:
+        action.trigger()
+    assert chosen == ["photos", "folder"]
+
+
+def test_a_long_step_shows_its_name_when_it_opens(window):
+    from snapbelt.steps import STEPS
+
+    window.resize(window.minimumSize())
+    for kind in STEPS:
+        window.document.open(chain(("rotate", {}), ("flip", {}), (kind, {}), ("save", {})))
+        window.document.select((None, 2))
+        QApplication.processEvents()
+        head = window.panel.heads[None, 2]
+        top = head.mapTo(window.panel.viewport(), QPoint(0, 0)).y()
+        assert 0 <= top <= window.panel.viewport().height() - head.height(), kind
+
+
+def test_the_lesser_watermark_settings_are_under_more(window):
+    built = chain(("text-watermark", {}), ("flip", {}), ("save", {}))
+    window.document.open(built)
+    window.document.select((None, 0))
+    form = window.panel.form
+    more = set(window.document.step.type.more)
+    assert more < {f.key for f in window.document.step.type.fields}
+
+    def shown(form):
+        return {key for key, (_, _, control, _) in form.rows.items() if not control.isHidden()}
+
+    assert shown(form) == {"text", "font", "size", "colour", "opacity", "position"}
+    form.more_button.click()
+    assert {"bold", "outline", "shadow", "angle"} <= shown(form) and form.more_button.text() == "Fewer Settings"
+    window.document.select((None, 1))
+    assert window.panel.form.more_button is None
+    window.document.select((None, 0))
+    assert "bold" in shown(window.panel.form)  # it stays open
+    window.panel.form.more_button.click()
+    assert not more & shown(window.panel.form)
+    for value in ("3 px", "wrong"):  # one that is changed, and one with a mistake
+        window.panel.opened.clear()
+        window.document.open(chain(("text-watermark", {"outline": value}), ("save", {})))
+        window.document.select((None, 0))
+        assert "outline" in shown(window.panel.form)
+
+
+def test_outlines_of_controls_stand_out():
+    from PySide6.QtGui import QColor
+
+    from snapbelt.ui import theme
+
+    def light(name):
+        parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in QColor(name).getRgbF()[:3]]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    for colours in (theme.LIGHT, theme.DARK):
+        for around in ("card", "panel", "raise", "bg", "stage"):
+            high, low = sorted((light(colours["edge"]), light(colours[around])), reverse=True)
+            assert (high + 0.05) / (low + 0.05) >= 3, around
+
+
+def test_clear_lines_up_with_add_step_and_the_strip_has_a_margin(window, photos):
+    load(window, photos, chain(("save", {})))
+    panel = window.panel
+    assert panel.clear_button.text() == "Clear Chain" and not panel.clear_button.icon().isNull()
+    left = [b.mapTo(panel, QPoint(0, 0)).x() for b in (panel.add_button, panel.clear_button)]
+    assert left[0] == left[1]
+    assert window.strip.viewport().x() >= 8
+
+
 def test_every_step_shows_its_settings(window):
     from snapbelt.steps import STEPS
 
@@ -415,7 +852,7 @@ def test_clear_parts_get_grey_squares(window, photos):
 
 def test_one_file_from_many_photos_in_the_window(window, photos):
     load(window, photos, chain(("make-pdf", {"page": "a4"}), ("contact-sheet", {"columns": 2})), 3)
-    assert window.save_button.text() == "Save 2 Files" and "2 new files" in window.line1.text()
+    assert window.save_button.text() == "Save Photos" and "2 new files" in window.line1.text()
     cell = window.model.index(1, 1).data(CELL)
     assert cell.title == "Photos.pdf" and "Photo 2 of 3 in this file" in cell.detail
     window.document.select((None, 0))
@@ -431,7 +868,7 @@ def test_one_file_from_many_photos_in_the_window(window, photos):
 
 def test_many_files_from_one_photo_in_the_window(window, photos):
     load(window, photos, chain(("split", {}), ("separate", {}), ("save-vector", {})))
-    assert window.save_button.text() == "Save Files" and "or more new files" in window.line1.text()
+    assert window.save_button.text() == "Save Photos" and "or more new files" in window.line1.text()
     assert "and 8 more files" in window.model.index(0, 1).data(CELL).detail
     assert window.model.index(0, 2).data(CELL).detail == "One file or more"
     window.document.select((None, 2))
@@ -520,12 +957,27 @@ def test_the_log_never_has_text_that_the_user_typed():
     assert "Private" not in words and "text-watermark" in words and "resize" in words
 
 
+def test_the_log_does_not_say_why_a_photo_was_skipped(window, photos, caplog):
+    built = chain(("filter", {"condition": 'contains(name, "Private")'}), ("save", {}))
+    with caplog.at_level("INFO"):
+        load(window, photos, built)
+        window.save_files()
+        settle(window)
+        make_jpeg(photos / "Private.jpg")
+        load(window, photos, built, 3)
+        window.save_files()
+        settle(window)
+    said = [r.getMessage() for r in caplog.records]
+    assert any("was skipped by a filter" in line for line in said)
+    assert not any("contain" in line and "Private" in line for line in said)
+
+
 def test_the_window_fits_a_small_screen(qt, data):
     room = qt.primaryScreen().availableGeometry()
     (data / "settings.json").write_text('{"window": [19000, 19000]}')
     window = Window(data)
     least = window.minimumSize()
-    assert window.width() == max(room.width(), least.width())
+    assert window.width() == max(room.width() - 16, least.width())
     assert window.height() == max(room.height() - 40, least.height())
     window.previews.close()
     window.deleteLater()

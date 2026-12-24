@@ -17,6 +17,7 @@ class StepType:
     label = ""
     group = ""
     fields = ()
+    more = ()  # keys of the settings that the form keeps under More
     names = ()  # more {tags} that this step can use
     output = False  # True if the step saves files
     collects = False  # True if it makes one file from many photos. See steps/together.py

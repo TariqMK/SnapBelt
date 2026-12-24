@@ -5,9 +5,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .conditions import mistake
 from .curves import parse_curve
 from .errors import SnapBeltError
-from .expressions import Expression, Template
+from .expressions import FUNCTIONS, NAMES, Expression, Template
 
 UNITS = {"px": None, "%": None, "mm": 1 / 25.4, "cm": 1 / 2.54, "in": 1.0}
 DEFAULT_DPI = 96
@@ -34,6 +35,29 @@ class Field:
 
     def check(self, value):
         """Raise SnapBeltError if the value cannot be used."""
+        try:
+            self._check(value)
+        except SnapBeltError as error:
+            if self.kind in ("length", "number") and not self._is_number(value) and not is_formula(value):
+                raise SnapBeltError(self._example()) from error
+            raise
+
+    @staticmethod
+    def _is_number(value):
+        try:
+            return math.isfinite(float(value))
+        except (TypeError, ValueError):
+            return False
+
+    def _example(self):
+        """What to type, for a mistake that is not in a formula."""
+        if self.kind == "length":
+            return "Type a size, such as 800 px or 50 %."
+        if None not in (self.low, self.high):
+            return f"Type a number from {self.low:g} to {self.high:g}."
+        return "Type a number."
+
+    def _check(self, value):
         if self.optional and value in ("", None):
             return
         if self.kind == "choice":
@@ -66,6 +90,8 @@ class Field:
             raise SnapBeltError("This must be a number or an expression.")
         else:
             expression = Expression(value)
+            if self.kind == "condition" and mistake(value):
+                raise SnapBeltError(mistake(value))
             if not expression.names and "random" not in expression.text and self.kind == "number":
                 self.limit(expression.evaluate(lambda name: None))
 
@@ -77,6 +103,13 @@ class Field:
         if self.high is not None and value > self.high:
             raise SnapBeltError(f"{value:g} is too high. The highest value is {self.high:g}.")
         return value
+
+
+def is_formula(value):
+    """Whether someone meant this as a formula, so that the exact mistake helps more than an example."""
+    text = str(value).strip().lstrip("-")
+    words = re.findall(r"[a-z.]+", text)
+    return bool(re.search(r"[-+*/()<>=]", text)) or any(word in NAMES or word in FUNCTIONS for word in words)
 
 
 def split_length(value):

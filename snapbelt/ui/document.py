@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
 from ..engine.chain import Branch, Chain, Step
+from ..steps import STEPS
 
 
 class _Edit(QUndoCommand):
@@ -83,13 +84,16 @@ class Document(QObject):
         chain, self.at = state
         name = self.chain.name
         self.chain = deepcopy(chain)
-        self.chain.name = name
+        if self.path:
+            self.chain.name = name  # the file's name, also after an undo
         self.changed.emit(rebuild)
 
     def edit(self, label, change, merge=None):
         """change(chain) edits a copy and can return a new selection."""
         chain = deepcopy(self.chain)
         at = change(chain) or self.at
+        if not (self.path or chain.steps or chain.branches):
+            chain.name = ""  # nothing is left of the ready-made chain it was named after
         if chain != self.chain:
             self.stack.push(_Edit(self, label, (deepcopy(self.chain), self.at), (chain, at), merge))
 
@@ -102,11 +106,13 @@ class Document(QObject):
         return chain.steps if branch is None else chain.branches[branch].steps
 
     def add(self, kind):
-        """Add a step after the selected one."""
+        """Add a step after the selected one. The first step of a chain gets a Save step after it."""
         branch, number = self.at
         place = (len(self.steps(branch)) if branch is None else 0) if number is None else number + 1
 
         def change(chain):
+            if not (chain.steps or chain.branches or STEPS[kind].output):
+                chain.steps.append(Step("save"))
             self._list(chain, branch).insert(place, Step(kind))
             return branch, place
 

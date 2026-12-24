@@ -50,7 +50,7 @@ def test_a_filter_stops_only_its_own_branch(photos, tmp_path, do):
 def test_a_chain_that_saves_nothing_cannot_run(photos):
     make_jpeg(photos / "a.jpg")
     for built in (chain(SMALL), Chain(), chain(SMALL, web=[SMALL])):
-        with pytest.raises(SnapBeltError, match="no Save step"):
+        with pytest.raises(SnapBeltError, match=r"Add a Save step|no Save step"):
             make_plan(built, find_images([photos]))
 
 

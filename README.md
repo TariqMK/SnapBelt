@@ -89,24 +89,48 @@ Change the path if SnapBelt is in another folder.
 
 ### Change many photos
 
-1. Drop photos or folders on the window, or select **Add Photos**.
-2. Open the menu with the chain's name. Select **Ready-Made Chains**, or start your own.
-3. Select **Add Step** and choose a step.
-4. Change the settings of the step. The picture shows the result.
-5. Add an output step, for example **Save**, if the chain has none.
-6. Read the line next to **Save Files**. It says what will happen.
-7. Select **Save Files**.
+1. Drop photos or folders on the window, or select **Add Photos** or **Add Folder**.
+2. Select **Add Step** and choose a step. To start from a finished chain, select **Ready-Made Chains**.
+3. Change the settings of the step. The picture shows the result.
+4. Add more steps if you need them.
+5. Read the line next to **Save Photos**. It says what will happen.
+6. Select **Save Photos**.
 
-New files go into a folder named `SnapBelt` next to each photo. You can change this in the output step.
+The first step that you add brings a **Save** step with it. To add more photos later, open the **Add** menu.
+
+New files go into a folder named `SnapBelt` next to each photo. To change this, open the **Save** step and select **Choose Folder…**.
 
 > [!NOTE]
-> Select **File > Undo Last Save…** to go back. New files move to the Trash or Recycle Bin, and originals return.
+> Select **Undo Save** to go back. Later, select **File > Undo Last Save…**. New files move to the Trash or Recycle Bin, and originals return.
+
+### Remove a step
+
+1. Select the step.
+2. Select the bin button, or press Delete.
+
+Select **Edit > Undo** to put the step back.
+
+> [!NOTE]
+> **Clear Chain** removes every step and starts a new chain. **Edit > Undo** cannot bring the steps back. SnapBelt asks first if the chain has changes that are not saved.
+
+### Save only some of the photos
+
+1. Select **Add Step**, then **Filter**.
+2. Choose a detail, a comparison and a value. For example: **Width**, **is at least**, **2400 px**.
+3. Select **Add Condition** if you need more than one.
+
+The step shows how many photos match. Photos that do not match skip the steps after the filter.
+
+### Look closely at a photo
+
+Select **100 %** below the photo to see it at full size. Drag the photo to move it. Select **Fit** to see all of it.
 
 ### Use a chain again
 
-1. Open the menu with the chain's name.
-2. Select **Save Chain** and choose a place.
-3. Next time, drop the chain file on the window or select **Open Recent**.
+A chain file keeps your steps. It has no photos in it.
+
+1. Select **Save Chain** and choose a place.
+2. Next time, drop the chain file on the window. You can also open the menu with the chain's name and select **Open Recent**.
 
 ### Open PDF and SVG files
 

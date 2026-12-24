@@ -1,6 +1,6 @@
 /* The look of the SnapBelt page. The colours are DARK in snapbelt/ui/theme.py: change them there and here together. */
 :root {
-  --bg: #19191b; --panel: #141415; --card: #232325; --raise: #2d2d30; --line: #343437; --text: #ededed;
+  --bg: #19191b; --panel: #141415; --card: #232325; --raise: #2d2d30; --line: #343437; --edge: #7b7b81; --text: #ededed;
   --text2: #b0b0b5; --muted: #a0a0a6; --accent: #86b4f7; --press: #a3c6fa; --on: #10131a; --stage: #0f0f10; --picked: #48484d; --grip: #5a5a60;
   --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, Roboto, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace;
@@ -54,12 +54,12 @@ h1 { font-size: 64px; line-height: 68px; letter-spacing: -.03em; }
 .title span { flex: 1; text-align: center; padding-right: 52px; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.ctl { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); white-space: nowrap; }
+.ctl { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--edge); background: var(--card); white-space: nowrap; }
 .ctl.name { font-size: 15px; font-weight: 600; }
 button.ctl:hover { background: var(--raise); }
 .ctl.go { width: 112px; padding: 0; background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 500; transition: background-color .15s; }
 .ctl.go:hover { background: var(--press); }
-.ctl.go.quiet { background: var(--card); border-color: var(--line); color: var(--text); }
+.ctl.go.quiet { background: var(--card); border-color: var(--edge); color: var(--text); }
 .views { display: flex; padding: 2px; border-radius: 8px; background: var(--raise); }
 .views button { height: 28px; padding: 0 12px; border-radius: 6px; color: var(--text2); white-space: nowrap; }
 .views [aria-pressed=true] { background: var(--picked); color: var(--text); }
@@ -82,7 +82,7 @@ button.ctl:hover { background: var(--raise); }
 .open .stop:hover { background: none; }
 .set { padding: 4px 12px 12px; }
 .set div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; height: 36px; color: var(--text2); white-space: nowrap; }
-.set span { height: 28px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.set span { height: 28px; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 6px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .set .slide { display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 8px; align-items: center; padding: 0; border: 0; border-radius: 0; }
 .slide i { position: relative; height: 4px; border-radius: 2px; background: linear-gradient(var(--accent), var(--accent)) 0 0 / var(--v) 100% no-repeat var(--grip); }
 .slide i::after { content: ""; position: absolute; left: var(--v); top: -5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); }

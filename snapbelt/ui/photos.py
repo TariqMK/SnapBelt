@@ -2,12 +2,14 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QAbstractTableModel, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QEvent, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
     QHeaderView,
     QListView,
+    QPushButton,
     QStyle,
     QStyledItemDelegate,
     QTableView,
@@ -125,6 +127,7 @@ class Strip(QListView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setMouseTracking(True)
+        self.setViewportMargins(10, 0, 10, 0)  # so the outline of the first photo is clear of the edge
 
     def wheelEvent(self, event):
         """A normal mouse wheel moves the strip sideways."""
@@ -216,7 +219,13 @@ class Results(QTableView):
 
 
 class Stage(QWidget):
-    """One large photo. Before and after share the space, with a line between them that can be moved."""
+    """One large photo. Before and after share the space, with a line between them that can be moved.
+
+    zoom is None for a photo that fits, or how large it is drawn: 1 is one pixel of the photo on one of the screen.
+    """
+
+    MOST = 8
+    zoomed = Signal()  # it was changed
 
     def __init__(self):
         super().__init__()
@@ -224,6 +233,24 @@ class Stage(QWidget):
         self.before_size = self.after_size = None
         self.words, self.size_words, self.message, self.bad, self.split = "", "", "", False, 0.5
         self.area = QRectF()
+        self.zoom, self.middle, self.held = None, QPointF(0.5, 0.5), None  # middle: what is in the centre, from 0 to 1
+        self.buttons = QWidget(self, objectName="views")
+        row = QHBoxLayout(self.buttons)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(0)
+        self.fit_button, self.full_button = QPushButton("Fit"), QPushButton("100 %")
+        for button, zoom, tip in (
+            (self.fit_button, None, "Show the whole photo"),
+            (self.full_button, 1, "Show every pixel. You can also scroll on the photo to zoom."),
+        ):
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            button.clicked.connect(lambda _=False, zoom=zoom: self.set_zoom(zoom))
+            row.addWidget(button)
+        self.fit_button.setAccessibleName("Fit the photo")
+        self.full_button.setAccessibleName("Zoom to 100 %")
+        self._show_zoom()
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -233,11 +260,13 @@ class Stage(QWidget):
         self.before, self.after, self.frame = before, after, frame
         self.before_size, self.after_size = sizes
         self.message = ""
+        self._show_zoom()
         self.update()
 
     def show_message(self, text, bad=False):
         self.before = self.after = self.frame = None
         self.message, self.bad = text, bad
+        self._show_zoom()
         self.update()
 
     def show_words(self, name, size):
@@ -252,12 +281,107 @@ class Stage(QWidget):
     def _room(self):
         return QRectF(self.rect()).adjusted(24, 24, -24, -52)
 
-    def _fit(self, size):
-        """Where an image of this real size goes. It is never drawn larger than it is."""
+    # Zooming
+
+    @property
+    def size_now(self):
+        """The real size of the photo that is shown, or None."""
+        return (self.after_size if self.after else self.before_size) if self.after or self.before else None
+
+    def _view(self):
+        """The part of this widget that a zoomed photo can fill."""
+        return QRectF(self.rect()).adjusted(0, 0, 0, -48)
+
+    def _whole(self, size):
+        """The zoom at which an image of this size fits. It is never drawn larger than it is."""
         room, dots = self._room(), self.devicePixelRatioF()
-        scale = min(room.width() / size.width(), room.height() / size.height(), 1 / dots)
+        return min(room.width() * dots / size.width(), room.height() * dots / size.height(), 1)
+
+    def set_zoom(self, zoom, at=None):
+        """Zoom, and keep the part of the photo at a point where it is."""
+        size = self.size_now
+        if not size:
+            return
+        least = self._whole(size)
+        old, at = self._fit(size), at or self._view().center()
+        spot = QPointF((at.x() - old.x()) / old.width(), (at.y() - old.y()) / old.height())
+        # A small photo fits at 100 %, and is then the same as Fit.
+        self.zoom = None if zoom is None or zoom <= least * 1.001 else min(zoom, self.MOST)
+        if self.zoom:
+            scale, view = self.zoom / self.devicePixelRatioF(), self._view().center()
+            self._centre(
+                spot.x() + (view.x() - at.x()) / (size.width() * scale),
+                spot.y() + (view.y() - at.y()) / (size.height() * scale),
+            )
+        self._show_zoom()
+        self.update()
+        self.zoomed.emit()
+
+    def zoom_by(self, by, at=None):
+        if self.size_now:
+            self.set_zoom((self.zoom or self._whole(self.size_now)) * by, at)
+
+    def _centre(self, x, y):
+        """Choose what is in the middle, without moving the photo out of view."""
+        size, view, scale = self.size_now, self._view(), self.zoom / self.devicePixelRatioF()
+        x_half = min(0.5, view.width() / (size.width() * scale) / 2)
+        y_half = min(0.5, view.height() / (size.height() * scale) / 2)
+        self.middle = QPointF(max(x_half, min(1 - x_half, x)), max(y_half, min(1 - y_half, y)))
+
+    def pan(self, x, y):
+        """Move a zoomed photo by this many points."""
+        if self.zoom and self.size_now:
+            size, scale = self.size_now, self.zoom / self.devicePixelRatioF()
+            self._centre(self.middle.x() - x / (size.width() * scale), self.middle.y() - y / (size.height() * scale))
+            self.update()
+
+    def _show_zoom(self):
+        self.buttons.setVisible(bool(self.size_now))
+        self.fit_button.setChecked(self.zoom is None)
+        self.full_button.setChecked(self.zoom == 1)
+        self.full_button.setText(f"{round((self.zoom or 1) * 100)} %")
+        self.buttons.setFixedHeight(28)
+        self.buttons.adjustSize()
+        self.buttons.move(16, self.height() - 40)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._show_zoom()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange:
+            self._show_zoom()
+
+    def wheelEvent(self, event):
+        turn = event.angleDelta().y()
+        if turn and self.size_now:
+            self.zoom_by(1.0015**turn, event.position())
+        event.accept()
+
+    def event(self, event):
+        pinch = event.type() == QEvent.Type.NativeGesture and event.gestureType()
+        if pinch == Qt.NativeGestureType.ZoomNativeGesture:
+            self.zoom_by(1 + event.value(), event.position())
+            return True
+        return super().event(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.set_zoom(None if self.zoom else 1, event.position())
+
+    def _fit(self, size):
+        """Where an image of this real size goes."""
+        room, dots = self._room(), self.devicePixelRatioF()
+        scale = (self.zoom or self._whole(size)) / dots
         box = QRectF(0, 0, size.width() * scale, size.height() * scale)
         box.moveCenter(room.center())
+        if self.zoom:
+            view, whole = self._view().center(), self.size_now
+            box.moveCenter(
+                view
+                + QPointF((0.5 - self.middle.x()) * whole.width(), (0.5 - self.middle.y()) * whole.height()) * scale
+            )
         return box
 
     def paintEvent(self, event):
@@ -265,12 +389,15 @@ class Stage(QWidget):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         painter.fillRect(self.rect(), colour("stage"))
         painter.setPen(colour("text2"))
-        words = self.rect().adjusted(24, self.height() - 40, -24, -12)
+        left = 28 + self.buttons.width() if self.size_now else 24
+        words = self.rect().adjusted(left, self.height() - 40, -24, -12)
         metrics = painter.fontMetrics()
         right = metrics.horizontalAdvance(self.size_words)
         painter.drawText(words, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self.size_words)
         name = metrics.elidedText(self.words, Qt.TextElideMode.ElideMiddle, max(0, words.width() - right - 24))
         painter.drawText(words, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+        if self.zoom:
+            painter.setClipRect(self._view())
         if self.message:
             self._message(painter)
         elif self.compares:
@@ -296,13 +423,17 @@ class Stage(QWidget):
     def _compare(self, painter):
         old, new = self._fit(self.before_size), self._fit(self.after_size)
         self.area = old.united(new)
+        if self.zoom:
+            self.area = self.area.intersected(self._view())
         x = self.area.x() + self.area.width() * self.split
         for box, image, left, right in (
             (old, self.before, self.area.left(), x),
             (new, self.after, x, self.area.right()),
         ):
             painter.save()
-            painter.setClipRect(QRectF(left, self.area.top(), right - left, self.area.height()))
+            painter.setClipRect(
+                QRectF(left, self.area.top(), right - left, self.area.height()), Qt.ClipOperation.IntersectClip
+            )
             draw_image(painter, box, image)
             painter.restore()
         line = QRectF(x - 1, self.area.top(), 2, self.area.height())
@@ -355,12 +486,33 @@ class Stage(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag(event)
+            if self.zoom and not self._on_line(event.position()):
+                self.held = event.position()
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            else:
+                self._drag(event)
+
+    def mouseReleaseEvent(self, event):
+        self.held = None
+        self._point(event.position())
+
+    def _on_line(self, point):
+        return self.compares and abs(point.x() - self.area.x() - self.area.width() * self.split) <= 16
+
+    def _point(self, point):
+        shape = Qt.CursorShape.SplitHCursor if self.compares else Qt.CursorShape.ArrowCursor
+        if self.zoom and not self._on_line(point):
+            shape = Qt.CursorShape.OpenHandCursor
+        self.setCursor(shape)
 
     def mouseMoveEvent(self, event):
-        self.setCursor(Qt.CursorShape.SplitHCursor if self.compares else Qt.CursorShape.ArrowCursor)
-        if event.buttons() & Qt.MouseButton.LeftButton:
+        if self.held is not None:
+            by, self.held = event.position() - self.held, event.position()
+            self.pan(by.x(), by.y())
+        elif event.buttons() & Qt.MouseButton.LeftButton:
             self._drag(event)
+        else:
+            self._point(event.position())
 
     def _drag(self, event):
         if self.compares:
@@ -368,7 +520,16 @@ class Stage(QWidget):
 
     def keyPressEvent(self, event):
         step = {Qt.Key.Key_Left: -0.05, Qt.Key.Key_Right: 0.05}.get(event.key())
-        if self.compares and step:
+        way = {
+            Qt.Key.Key_Left: (60, 0),
+            Qt.Key.Key_Right: (-60, 0),
+            Qt.Key.Key_Up: (0, 60),
+            Qt.Key.Key_Down: (0, -60),
+        }.get(event.key())
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if self.zoom and way and (shift or not (self.compares and step)):
+            self.pan(*way)  # with Shift where the arrows already move the line
+        elif self.compares and step:
             self._move(self.split + step)
         else:
             super().keyPressEvent(event)

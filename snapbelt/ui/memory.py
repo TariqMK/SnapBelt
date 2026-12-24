@@ -39,6 +39,11 @@ class Memory:
         fits = isinstance(value, list) and len(value) == 2 and all(type(n) is int and 0 < n < 20000 for n in value)
         return value if fits else [1280, 800]
 
+    def panel(self):
+        """The width that the user gave the chain, or None."""
+        value = self.values.get("panel")
+        return value if type(value) is int and 0 < value < 20000 else None
+
     def recent(self):
         value = self.values.get("recent")
         return [p for p in value if isinstance(p, str)][:8] if isinstance(value, list) else []
