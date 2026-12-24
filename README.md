@@ -34,6 +34,9 @@ Make a PDF, a contact sheet, an animated GIF or a panorama. Join the parts of a 
 
 SnapBelt shows how many files are new, replaced or moved before it saves. Your originals stay as they are unless you choose otherwise. Undo puts back the exact originals.
 
+> [!TIP]
+> Always keep a backup copy of your images. This is a good habit with any photo app.
+
 ### Open almost any image
 
 Open JPEG, PNG, HEIC, AVIF, WebP, TIFF, GIF, BMP, camera RAW, PDF and SVG. Each page of a PDF becomes its own image.
