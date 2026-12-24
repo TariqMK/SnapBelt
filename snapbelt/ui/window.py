@@ -169,7 +169,9 @@ class Window(QMainWindow):
 
         self.setWindowTitle(f"SnapBelt v{__version__}[*]")
         self.setMinimumSize(900, 620)
-        self.resize(*self.memory.size())
+        # The last window may have been on a larger screen. Leave room for the title bar too.
+        room, (width, height) = self.screen().availableGeometry(), self.memory.size()
+        self.resize(min(width, room.width()), min(height, room.height() - 40))
         self.setAcceptDrops(True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
 

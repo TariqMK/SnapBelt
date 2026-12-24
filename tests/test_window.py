@@ -518,3 +518,14 @@ def test_the_help_menu(window, monkeypatch):
 def test_the_log_never_has_text_that_the_user_typed():
     words = module.chain_words(chain(("text-watermark", {"text": "Private words"}), ("resize", {"width": "30"})))
     assert "Private" not in words and "text-watermark" in words and "resize" in words
+
+
+def test_the_window_fits_a_small_screen(qt, data):
+    room = qt.primaryScreen().availableGeometry()
+    (data / "settings.json").write_text('{"window": [19000, 19000]}')
+    window = Window(data)
+    least = window.minimumSize()
+    assert window.width() == max(room.width(), least.width())
+    assert window.height() == max(room.height() - 40, least.height())
+    window.previews.close()
+    window.deleteLater()

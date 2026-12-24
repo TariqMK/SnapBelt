@@ -28,7 +28,7 @@ def app(*arguments):
         check=False,
         capture_output=True,
         text=True,
-        encoding="utf-8",
+        errors="replace",  # Windows programs print in the system's own encoding
         timeout=120,
     )
     return done.returncode, done.stdout + done.stderr

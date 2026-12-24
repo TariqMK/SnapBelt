@@ -3,6 +3,7 @@
 import io
 import os
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -505,7 +506,7 @@ def test_a_move_to_another_disk(photos, do, data, monkeypatch):
     monkeypatch.setattr(os, "link", link)
     monkeypatch.setattr(os, "rename", other_disk)
     do(chain(("move-original", {"folder": "Far"})), photos, allow_changes=True)
-    assert tree(photos) == {"Far/a.jpg": before["a.jpg"]}
+    assert tree(photos) == {str(Path("Far", "a.jpg")): before["a.jpg"]}
     undo_last(data)
     assert tree(photos) == before
 
