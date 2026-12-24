@@ -722,7 +722,9 @@ class Window(QMainWindow):
     def pick_step(self):
         step = self.document.step
         branch = self.document.at[0]
-        where = f" after {step.label}" if step else ""
+        last = step and self.document.at[1] == len(self.document.steps(branch)) - 1
+        # A step added after the last Save goes before it, so do not promise a place there.
+        where = f" after {step.label}" if step and not (last and step.type and step.type.output) else ""
         if not step and branch is not None:
             where = f" to {self.document.chain.branches[branch].name}"
         self.picker = Picker(self, f"Add a step{where}")
@@ -1612,7 +1614,7 @@ class Window(QMainWindow):
         elif not (chain.steps or chain.branches):
             first, second = many(len(self.sources), "photo"), "Add a step to start"
         elif self.plan_problem:
-            first, second = "Not ready to save", self._what_to_fix() or self.plan_problem
+            first, second = "Not ready to save", self._what_to_fix() or self._save_to_add() or self.plan_problem
         elif not plan:
             first, second = many(len(self.sources), "photo"), "Checking…"
         else:
@@ -1645,6 +1647,17 @@ class Window(QMainWindow):
             for step in chain.steps if branch is None else branch.steps if branch.on else ():
                 if step.on and marked(step):
                     return f"Fix {step.label}{f' in {branch.name}' if branch else ''}"
+        return ""
+
+    def _save_to_add(self):
+        """Where a Save step is missing, in a few words. The chain has the whole message."""
+        chain = self.document.chain
+        if any(
+            s.on and s.problems() for steps in (chain.steps, *(b.steps for b in chain.branches if b.on)) for s in steps
+        ):
+            return ""  # that message is more useful
+        for branch in chain.unsaved():
+            return "Add a Save step" + ("" if branch is None else f" to {chain.branches[branch].name}")
         return ""
 
     def _plan_words(self, plan):

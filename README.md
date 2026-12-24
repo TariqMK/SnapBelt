@@ -93,10 +93,14 @@ Change the path if SnapBelt is in another folder.
 2. Select **Add Step** and choose a step. To start from a finished chain, select **Ready-Made Chains**.
 3. Change the settings of the step. The picture shows the result.
 4. Add more steps if you need them.
-5. Read the line next to **Save Photos**. It says what will happen.
-6. Select **Save Photos**.
+5. Add a **Save** step at the end.
+6. Read the line next to **Save Photos**. It says what will happen.
+7. Select **Save Photos**.
 
-The first step that you add brings a **Save** step with it. To add more photos later, open the **Add** menu.
+> [!NOTE]
+> A chain cannot run until it saves its changes. If a Save step is missing, SnapBelt shows a reminder at the end of the chain. Select **Add Save** in the reminder to add the step.
+
+To add more photos later, open the **Add** menu.
 
 Select the top of an open step to hide its settings. Select it again to show them.
 
@@ -126,8 +130,9 @@ The width and the height change by the same percentage. To set an exact size, se
 ### Make several versions with branches
 
 1. Select **Add Branch** and type a name, for example `Web`.
-2. Select **Add Step** and choose a step. It goes before the **Save** step of the new branch.
-3. Repeat these steps for each version.
+2. Select **Add Step** in the new branch and choose a step.
+3. Select **Add Save** at the end of the branch. Each branch needs its own **Save** step.
+4. Repeat these steps for each version.
 
 Steps above the branches change every version. Steps in a branch change only that version.
 

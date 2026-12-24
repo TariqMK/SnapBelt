@@ -28,6 +28,8 @@ from .theme import colour, draw_icon, icon, step_icon, tone
 MIME = "application/x-snapbelt-step"
 BRANCH = "application/x-snapbelt-branch"
 FIX = "Needs a fix"
+NO_SAVE = "No Save step"
+GAP = 8  # between two steps
 
 
 SELECTION = {"limits": "In the selection: ", "clears": "Ends the selection. "}
@@ -171,6 +173,10 @@ class Head(Row):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         inside = self.rect().adjusted(1, 1, -1, -1)
+        if self.at and not self.room:  # the open step has its card around the settings too
+            painter.setPen(QPen(colour("grip"), 1))
+            painter.setBrush(colour("card"))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
         self.paint_back(painter, inside, hover=not self.room)
         left = 8
         if self.at:
@@ -339,6 +345,7 @@ class ChainPanel(QScrollArea):
         spot = self.verticalScrollBar().value()
         held = focused.at if isinstance(focused, BranchHead) else None
         self.heads, self.lanes, self.form, self.counts, self.tops = {}, {None: []}, None, {}, {}
+        self.notices = {}  # the Add Save buttons, by branch
         inside = QFrame()
         inside.setObjectName("chainInside")
         box = QVBoxLayout(inside)
@@ -346,10 +353,9 @@ class ChainPanel(QScrollArea):
         box.setSpacing(0)
         chain = self.document.chain
         if chain.steps or chain.branches:
-            for number in range(len(chain.steps)):
-                box.addWidget(self._row((None, number)))
+            self._rows(box, None, chain.steps)
             for number, branch in enumerate(chain.branches):
-                box.addSpacing(8)
+                box.addSpacing(GAP)
                 box.addWidget(self._lane(number, branch))
             box.addSpacing(12)
         else:
@@ -424,6 +430,43 @@ class ChainPanel(QScrollArea):
         self.ready_button.setMenu(menu)
         return self.ready_button
 
+    def _rows(self, box, branch, steps):
+        """The steps of a list, and a reminder at the end if they need a Save step."""
+        rows = [self._row((branch, number)) for number in range(len(steps))]
+        if branch in self.document.chain.unsaved():
+            rows.append(self._save_notice(branch))
+        for number, row in enumerate(rows):
+            if number:
+                box.addSpacing(GAP)
+            box.addWidget(row)
+
+    def _save_notice(self, branch):
+        """A friendly warning where the Save step belongs, with a button that adds it."""
+        notice = QFrame()
+        notice.setObjectName("needSave")
+        box = QVBoxLayout(notice)
+        box.setContentsMargins(12, 10, 12, 12)
+        box.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        sign = QLabel()
+        sign.setPixmap(icon("warn", "accent").pixmap(QSize(16, 16)))
+        title = QLabel("Add a Save step to finish")
+        title.setStyleSheet("font-weight: 600;")
+        top.addWidget(sign)
+        top.addWidget(title, 1)
+        what = "this chain" if branch is None else "this branch"
+        words = tone(QLabel(f"Without one, {what} has nowhere to put your photos, so it can’t run."), "text2")
+        words.setWordWrap(True)
+        button = QPushButton("Add Save")
+        button.setAccessibleDescription(f"{title.text()}. {words.text()}")
+        button.clicked.connect(lambda: self.document.add_save(branch))
+        box.addLayout(top)
+        box.addWidget(words)
+        box.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.notices[branch] = button
+        return notice
+
     def _row(self, at):
         step = self.document.steps(at[0])[at[1]]
         detail, problem = self._words(step, at == self.document.at and not self.document.folded)
@@ -496,8 +539,8 @@ class ChainPanel(QScrollArea):
         top.installEventFilter(self)
         box.addWidget(top)
         self.lanes[number] = []
-        for step in range(0 if closed else len(branch.steps)):
-            box.addWidget(self._row((number, step)))
+        if not closed:
+            self._rows(box, number, branch.steps)
         if not branch.steps and not closed:
 
             def add():
@@ -522,8 +565,10 @@ class ChainPanel(QScrollArea):
         for number, label in self.counts.items():
             branch = self.document.chain.branches[number]
             wrong = branch.on and self.document.is_closed(number) and any(s.on and s.problems() for s in branch.steps)
-            label.setText("Off" if not branch.on else FIX if wrong else counts.get(number, ""))
-            tone(label, "bad" if wrong else "muted")
+            unsaved = self.document.is_closed(number) and number in self.document.chain.unsaved()
+            words = FIX if wrong else NO_SAVE if unsaved else counts.get(number, "")
+            label.setText(words if branch.on else "Off")
+            tone(label, "bad" if wrong or unsaved else "muted")
 
     # Dragging a step or a branch to another place
 
@@ -544,11 +589,11 @@ class ChainPanel(QScrollArea):
             heads = self.lanes[branch]
             for number, head in enumerate(heads):
                 top = head.mapTo(self.viewport(), QPoint(0, 0))
-                found.append((top.y(), top.x(), (branch, number)))
+                found.append((top.y() - GAP // 2, top.x(), (branch, number)))
                 bottom = head.parentWidget() if head.at == self.document.at else head
                 low = bottom.mapTo(self.viewport(), QPoint(0, bottom.height())).y()
             if heads:
-                found.append((low, top.x(), (branch, len(heads))))
+                found.append((low + GAP // 2, top.x(), (branch, len(heads))))
             else:
                 frame = self.lanes.get((branch, "frame"))
                 if frame:

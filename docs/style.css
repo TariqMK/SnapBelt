@@ -71,7 +71,8 @@ button.ctl:hover { background: var(--raise); }
 .progress i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; transition: transform .4s var(--ease); }
 .body { display: grid; grid-template-columns: 336px minmax(0, 1fr); min-height: 0; }
 .chain { min-height: 0; overflow: hidden; padding: 12px; border-right: 1px solid var(--line); }
-.stop { display: flex; align-items: center; gap: 12px; width: 100%; height: 64px; padding: 8px; border-radius: 10px; }
+.stop { display: flex; align-items: center; gap: 12px; width: 100%; height: 64px; padding: 8px; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--grip); }
+:is(.stop, .open) + :is(.stop, .open) { margin-top: 8px; }
 .stop:hover { background: var(--raise); }
 .stop img { width: 72px; height: 48px; object-fit: cover; border-radius: 4px; flex: none; }
 .stop img.sq { width: 48px; margin: 0 12px; }
@@ -79,7 +80,7 @@ button.ctl:hover { background: var(--raise); }
 .stop b { display: block; font-weight: 500; }
 .stop small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
 .open { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--edge); }
-.open .stop:hover { background: none; }
+.open .stop, .open .stop:hover { background: none; box-shadow: none; }
 .set { padding: 4px 12px 12px; }
 .set div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; align-items: center; height: 36px; color: var(--text2); white-space: nowrap; }
 .set span { height: 28px; padding: 3px 8px; border: 1px solid var(--edge); border-radius: 6px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }

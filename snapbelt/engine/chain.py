@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .._version import __version__
 from .errors import SkipImage, SnapBeltError
+from .expressions import Template
 from .vectors import LARGEST, SIZE, SMALLEST
 
 FORMAT = 1
@@ -32,6 +33,28 @@ class Step:
     @property
     def label(self):
         return self.type.label if self.type else self.kind
+
+    @property
+    def keeps(self):
+        """True if it saves the edited picture. A report, or a step for the original file, does not."""
+        return bool(self.type and self.type.output and self.type.pixels)
+
+    @property
+    def names_by_picture(self):
+        """True if a new name for the original uses the edited picture, such as {width}x{height} after a crop."""
+        if not self.type or self.type.original not in ("copy", "move"):
+            return False
+        settings = self.full_settings()
+        try:
+            used = {name for key in ("name", "folder") for name in Template(settings[key]).names}
+        except SnapBeltError:
+            return False  # problems() explains the mistake
+        return bool(used & {"width", "height", "ratio", "dpi", "alpha"})
+
+    @property
+    def edits(self):
+        """True if its work is lost without a step that keeps it. A filter or a selection changes no photo."""
+        return bool(self.type and not self.type.output and self.type.pixels and self.type.group != "Selection")
 
     def full_settings(self):
         """The settings with defaults filled in."""
@@ -79,17 +102,42 @@ class Chain:
             if branch.on:
                 yield f'Branch "{branch.name}"', [s for s in branch.steps if s.on]
 
+    def unsaved(self):
+        """Where a Save step is missing: the numbers of branches, or None for the main steps.
+
+        Renaming, moving, copying or deleting the original needs no Save, unless edits would be lost with it.
+        """
+        lanes = [b for b in self.branches if b.on]
+        main = [s for s in self.steps if s.on]
+        kept = any(s.keeps for s in main) or any(
+            s.on and s.keeps for b in lanes if not b.from_original for s in b.steps
+        )
+        wasted = any(s.edits for s in main) and not kept  # edits in the main steps that no branch saves
+
+        def lost(steps, wasted=False):
+            outputs = [s for s in steps if s.on and s.type and s.type.output]
+            if any(s.keeps or s.names_by_picture for s in outputs):
+                return False
+            if any(s.type.original for s in outputs):
+                return wasted or any(s.on and s.edits for s in steps)
+            return not outputs
+
+        if lanes:
+            return [n for n, b in enumerate(self.branches) if b.on and lost(b.steps, wasted and not b.from_original)]
+        return [None] if lost(main) else []
+
     def problems(self):
         """Everything that stops this chain from running, in words."""
-        found, outputs = [], 0
+        found, unsaved = [], self.unsaved()
         for place, steps in self.paths():
             for number, step in enumerate(steps, 1):
                 found += [f"{place}, step {number} ({step.label}): {p}" for p in step.problems()]
-            has_output = any(s.type and s.type.output for s in steps)
-            outputs += has_output
-            if place != "Main steps" and not has_output:
-                found.append(f"{place} has no Save step, so its result would be lost.")
-        if not outputs and not found:
+        found += [
+            f'Branch "{self.branches[n].name}" has no Save step, so its result would be lost.'
+            for n in unsaved
+            if n is not None
+        ]
+        if None in unsaved and not found:
             found.append("Add a Save step, or nothing is saved.")
         return found
 

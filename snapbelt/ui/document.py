@@ -135,18 +135,52 @@ class Document(QObject):
     def _list(self, chain, branch):
         return chain.steps if branch is None else chain.branches[branch].steps
 
-    def add(self, kind):
-        """Add a step after the selected one. The first step of a chain gets a Save step after it."""
+    @staticmethod
+    def _saves(step):
+        return bool(step.type and step.type.output)
+
+    def add_place(self, kind=None):
+        """Where a new step goes: after the selected one, but never where its work would be lost.
+
+        The first Save goes last, and a step added after the last Save goes before it.
+        """
         branch, number = self.at
-        place = (len(self.steps(branch)) if branch is None else 0) if number is None else number + 1
+        steps, saves = self.steps(branch), bool(kind and STEPS[kind].output)
+        if saves and not any(s.keeps for s in steps):
+            return len(steps)
+        place = (len(steps) if branch is None else 0) if number is None else number + 1
+        feeds = branch is None and self.chain.branches  # the branches use what comes after a Save here
+        if kind and not saves and place == len(steps) and not feeds:
+            while place and self._saves(steps[place - 1]):
+                place -= 1
+        return place
+
+    def add(self, kind):
+        branch, place = self.at[0], self.add_place(kind)
 
         def change(chain):
-            if not (chain.steps or chain.branches or STEPS[kind].output):
-                chain.steps.append(Step("save"))
-            self._list(chain, branch).insert(place, Step(kind))
+            self._list(chain, branch).insert(place, self._new(chain, branch, kind))
             return branch, place
 
         self.edit("Add Step", change)
+
+    def add_save(self, branch):
+        """Add a Save step at the end of the main steps (None) or of a branch."""
+
+        def change(chain):
+            steps = self._list(chain, branch)
+            steps.append(self._new(chain, branch, "save"))
+            return branch, len(steps) - 1
+
+        self.edit("Add Step", change)
+
+    @staticmethod
+    def _new(chain, branch, kind):
+        """A new step. A Save in a branch puts the branch in the file name, so branches do not share names."""
+        if kind != "save" or branch is None:
+            return Step(kind)
+        tag = "".join(c for c in chain.branches[branch].name.lower() if c not in "{}").strip()
+        return Step(kind, {"name": f"{{name}}-{tag}"} if tag else {})
 
     def set(self, key, value):
         branch, number = self.at
@@ -242,11 +276,8 @@ class Document(QObject):
         return f"{start} {number}"
 
     def add_branch(self, name):
-        tag = "".join(c for c in name.lower() if c not in "{}").strip()
-
         def change(chain):
-            save = Step("save", {"name": f"{{name}}-{tag}"} if tag else {})
-            chain.branches.append(Branch(name, [save]))
+            chain.branches.append(Branch(name))
             return len(chain.branches) - 1, None
 
         self.edit("Add Branch", change)

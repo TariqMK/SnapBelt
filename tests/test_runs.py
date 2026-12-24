@@ -54,6 +54,30 @@ def test_a_chain_that_saves_nothing_cannot_run(photos):
             make_plan(built, find_images([photos]))
 
 
+def test_edits_are_not_lost_with_a_step_for_the_original():
+    delete, rename, save = ("delete-original", {}), ("move-original", {"name": "b"}), ("save", {})
+    for steps in ([SMALL, delete], [("file-date", {}), rename], [SMALL, ("copy-original", {})]):
+        assert chain(*steps).unsaved() == [None] and "Add a Save step" in chain(*steps).problems()[0]
+        assert not chain(*steps, save).unsaved()
+    sized = ("move-original", {"name": "{width}x{height}"})  # here the edit is only for the name
+    assert not chain(SMALL, sized).unsaved()
+    report = ("csv-report", {})
+    assert chain(SMALL, report, delete).unsaved() == [None]  # a report does not keep the photo
+    only = ("filter", {"condition": "width > 5"})
+    for steps in ([delete], [only, rename], [SMALL, report], [SMALL, ("make-pdf", {}), delete]):
+        assert not chain(*steps).unsaved()
+    # Main steps are kept if one branch saves them.
+    assert not chain(SMALL, web=[save], away=[delete]).unsaved()
+    assert not chain(SMALL, save, away=[delete]).unsaved()
+    assert chain(SMALL, away=[delete]).unsaved() == [0]
+    assert chain(web=[save], away=[SMALL, delete]).unsaved() == [1]
+    other = chain(SMALL, web=[save], away=[delete])
+    other.branches[0].from_original = True
+    assert other.unsaved() == [1]
+    other.branches[1].from_original = True
+    assert not other.unsaved()
+
+
 def test_a_plan_changes_nothing_and_matches_the_run(photos, tmp_path, data):
     for name in ("a.jpg", "b.jpg", "sub/a.jpg"):
         (photos / name).parent.mkdir(exist_ok=True)

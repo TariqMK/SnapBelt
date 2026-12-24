@@ -177,6 +177,7 @@ QInputDialog QPushButton:default { background: @accent; color: @on; border-color
 #views QPushButton:checked { background: @picked; color: @text; }
 #views QPushButton:focus { border: 2px solid @accent; padding: 0 11px; height: 24px; }
 #open { background: @card; border: 1px solid @edge; border-radius: 10px; }
+#needSave { background: @sel; border: 1px solid @accent; border-radius: 10px; }
 #foot { background: @panel; border-top: 1px solid @line; }
 #version { background: transparent; border: 1px solid transparent; border-radius: 6px; color: @muted; font-size: 12px;
     padding: 0 6px; height: 20px; }

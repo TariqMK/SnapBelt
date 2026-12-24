@@ -18,7 +18,7 @@ from snapbelt.engine.preview import look
 from snapbelt.ui import chain_panel
 from snapbelt.ui import picker as picker_module
 from snapbelt.ui import window as module
-from snapbelt.ui.chain_panel import BRANCH, FIX, MIME, Head
+from snapbelt.ui.chain_panel import BRANCH, FIX, MIME, NO_SAVE, Head
 from snapbelt.ui.document import Document
 from snapbelt.ui.form import Choice, FontChoice
 from snapbelt.ui.photos import CELL
@@ -426,7 +426,7 @@ def test_save_chain_shows_only_while_there_is_something_to_save(window, tmp_path
     path = tmp_path / "Mine.snapbelt"
     monkeypatch.setattr(module.QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
     button.click()
-    assert button.isHidden() and len(Chain.load(path).steps) == 2 and window.name_button.text() == "Mine"
+    assert button.isHidden() and len(Chain.load(path).steps) == 1 and window.name_button.text() == "Mine"
     window.document.set("width", "50")
     assert not button.isHidden()
     window.document.stack.undo()
@@ -445,18 +445,51 @@ def test_the_bar_fits_a_small_window_with_every_button(window, photos):
     assert window.bar.minimumSizeHint().width() <= 900 and window.width() == 900
 
 
-def test_the_first_step_brings_a_save_step(qt):
+def kinds(steps):
+    return [s.kind for s in steps]
+
+
+def test_save_is_only_added_by_the_user_and_nothing_lands_after_it(qt):
     d = Document()
     d.open(Chain())
     d.add("resize")
-    assert [s.kind for s in d.chain.steps] == ["resize", "save"] and d.at == (None, 0) and not d.chain.problems()
+    assert kinds(d.chain.steps) == ["resize"] and d.chain.unsaved() == [None]
     d.add("rotate")
-    assert [s.kind for s in d.chain.steps] == ["resize", "rotate", "save"]
-    d.stack.undo()
-    d.stack.undo()
-    assert not d.chain.steps
-    d.add("make-pdf")  # it saves a file itself
-    assert [s.kind for s in d.chain.steps] == ["make-pdf"]
+    d.select((None, 0))
+    d.add("save")  # the first Save goes last, or Rotate would be lost
+    assert kinds(d.chain.steps) == ["resize", "rotate", "save"] and d.at == (None, 2) and not d.chain.problems()
+    d.add("flip")  # with Save selected
+    assert kinds(d.chain.steps) == ["resize", "rotate", "flip", "save"] and d.at == (None, 2)
+    d.select((None, 3))
+    d.add("save-for-web")  # another file from the same photo
+    assert kinds(d.chain.steps)[-2:] == ["save", "save-for-web"]
+    d.add_branch("Web")
+    assert d.chain.branches[0].steps == [] and d.chain.unsaved() == [0]
+    d.add("save")
+    assert d.chain.branches[0].steps[0].settings == {"name": "{name}-web"} and not d.chain.problems()
+
+
+def test_a_missing_save_step_is_shown_until_it_is_added(window, photos):
+    panel, d = window.panel, window.document
+    assert not panel.notices  # an empty chain has nothing to finish
+    load(window, photos, chain(("resize", {"width": "60"})))
+    assert window.line1.text() == "Not ready to save" and window.line2.text() == "Add a Save step"
+    assert not window.save_button.isEnabled() and list(panel.notices) == [None]
+    QTest.mouseClick(panel.notices[None], Qt.MouseButton.LeftButton)
+    settle(window)
+    assert kinds(d.chain.steps) == ["resize", "save"] and not panel.notices and window.save_button.isEnabled()
+    d.switch()  # a Save that is off saves nothing
+    assert list(panel.notices) == [None]
+    d.switch()
+    d.add_branch("Web")
+    settle(window)
+    assert list(panel.notices) == [0] and window.line2.text() == "Add a Save step to Web"
+    d.press_branch(0)
+    assert not panel.notices and panel.counts[0].text() == NO_SAVE  # hidden steps still say it
+    d.press_branch(0)
+    panel.notices[0].click()
+    settle(window)
+    assert not panel.notices and window.save_button.isEnabled()
 
 
 def test_the_folder_button_and_the_words_below_it(window, photos, tmp_path, monkeypatch):
@@ -900,6 +933,7 @@ def test_every_chain_change_can_be_undone(qt):
     d.note("why")
     d.remove()
     d.add_branch("Third {x}")
+    d.add_save(2)
     d.duplicate_branch(0)
     d.change_branch(0, "Rename", lambda b: setattr(b, "name", "Zed"))
     d.remove_branch(1)
