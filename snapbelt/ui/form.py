@@ -54,6 +54,18 @@ class Wheel:
         event.ignore()
 
 
+class FileEdit(QLineEdit):
+    """The path of a file. A click asks for the file while there is no path, and edits the path after that."""
+
+    wanted = Signal()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        inside = self.rect().contains(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and inside and not self.text():
+            self.wanted.emit()
+
+
 class Choice(Wheel, QComboBox):
     def need(self):
         """The width that shows the longest choice in full."""
@@ -401,7 +413,7 @@ class Form(QWidget):
 
             swatch.picked.connect(pick)
             return swatch
-        edit = QLineEdit("" if value is None else str(value))
+        edit = (FileEdit if field.kind == "file" else QLineEdit)("" if value is None else str(value))
         edit.setPlaceholderText(self._hint(field))
         read = to_value if field.kind == "number" else lambda text: text if field.kind == "text" else text.strip()
         edit.textEdited.connect(lambda text: self._set(field, read(text)))
@@ -433,7 +445,7 @@ class Form(QWidget):
         return ""
 
     def _with_button(self, field, edit):
-        """A button that opens the system's file dialog."""
+        """A button that opens the system's file dialog. A click in the empty field opens it too."""
         box, row = self._row()
         button = QToolButton()
         button.setIcon(icon("dots", "text2"))
@@ -451,6 +463,7 @@ class Form(QWidget):
                 self._set(field, path)
 
         button.clicked.connect(choose)
+        edit.wanted.connect(choose)
         row.addWidget(edit, 1)
         row.addWidget(button)
         box.main = edit

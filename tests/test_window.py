@@ -513,6 +513,27 @@ def test_the_folder_button_and_the_words_below_it(window, photos, tmp_path, monk
     assert window.panel.form.place.isHidden()
 
 
+@pytest.mark.parametrize("kind", ["image-watermark", "background"])
+def test_a_click_in_an_empty_file_field_asks_for_the_file(window, tmp_path, monkeypatch, kind):
+    window.document.open(chain((kind, {}), ("save", {})))
+    window.document.select((None, 0))
+    form, left = window.panel.form, Qt.MouseButton.LeftButton
+    edit = form.control(form.rows["file"][2])
+    logo, asked, answers = str(tmp_path / "logo.png"), [], ["", str(tmp_path / "logo.png")]
+    make_jpeg(tmp_path / "logo.png")
+    monkeypatch.setattr(module.QFileDialog, "getOpenFileName", lambda *a: asked.append(a) or (answers.pop(0), ""))
+    QTest.mouseClick(edit, Qt.MouseButton.RightButton)
+    edit.setFocus()
+    assert not asked  # the menu and the Tab key leave the field free for typing
+    QTest.mouseClick(edit, left)
+    assert len(asked) == 1 and edit.text() == "" and form.rows["file"][3].text()  # cancelled
+    QTest.mouseClick(edit, left)
+    assert len(asked) == 2 and edit.text() == logo and not form.rows["file"][3].text()
+    assert window.document.chain.steps[0].settings["file"] == logo
+    QTest.mouseClick(edit, left)
+    assert len(asked) == 2  # a path that is there can be edited
+
+
 def test_the_chain_can_be_made_wider_and_stays_so(window, data):
     normal = window.panel.width()
     window.grip.moved.emit(400)
